@@ -11,3 +11,4 @@ data/
 *.db
 *.db-*
 ui/dist/
+demo-data/

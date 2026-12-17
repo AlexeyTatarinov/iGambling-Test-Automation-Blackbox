@@ -83,7 +83,7 @@ export function Shot({
           }}
         />
         {annotations.map((a) => (
-          <div key={a.id} className="anno" style={box(a)}>
+          <div key={a.id} className={`anno${a.y < 0.06 ? ' below' : ''}`} style={box(a)}>
             {a.note && <span>{a.note}</span>}
             {onDelete && (
               <button onClick={() => onDelete(a.id)} title={t('delete')}>

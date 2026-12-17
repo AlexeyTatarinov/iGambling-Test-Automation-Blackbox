@@ -134,7 +134,7 @@ function evidenceHtml(bug: Bug): string {
     const data = fs.readFileSync(file).toString('base64');
     const boxes = r.annotations
       .filter((a) => a.attachmentId === img.id)
-      .map((a) => `<div class="box" style="left:${a.x * 100}%;top:${a.y * 100}%;width:${a.w * 100}%;height:${a.h * 100}%"><span>${esc(a.note)}</span></div>`)
+      .map((a) => `<div class="box${a.y < 0.06 ? ' below' : ''}" style="left:${a.x * 100}%;top:${a.y * 100}%;width:${a.w * 100}%;height:${a.h * 100}%"><span>${esc(a.note)}</span></div>`)
       .join('');
     return `<div class="shot"><img src="data:image/png;base64,${data}">${boxes}</div>`;
   }
@@ -160,6 +160,7 @@ export async function pdfReport(lang: Lang): Promise<Buffer> {
     .dots { display: flex; gap: 2px; margin: 6px 0; } .dots i { width: 9px; height: 9px; border-radius: 2px; }
     .shot { position: relative; margin-top: 8px; max-width: 100%; } .shot img { width: 100%; border: 1px solid #e4e7ec; border-radius: 6px; }
     .box { position: absolute; border: 3px solid #d92d20; border-radius: 4px; background: rgba(217,45,32,.08); }
+    .box.below span { top: auto; bottom: -20px; }
     .box span { position: absolute; top: -20px; left: -3px; background: #d92d20; color: #fff; font-size: 10px; padding: 1px 6px; border-radius: 4px; white-space: nowrap; }
     pre { white-space: pre-wrap; font-family: inherit; margin: 6px 0 0; }
   </style></head><body>

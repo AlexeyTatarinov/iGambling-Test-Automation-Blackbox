@@ -346,3 +346,4 @@ input:focus, select:focus, textarea:focus { outline: 2px solid #b2ccff; border-c
   nav.mobile-nav a.active { background: #1f242f; }
 }
 @media (max-width: 760px) { .bug-row > .badge[class*="sev-"] { display: none; } }
+.anno.below span { bottom: auto; top: 100%; margin: 4px 0 0; }

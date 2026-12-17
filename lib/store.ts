@@ -163,7 +163,8 @@ export function readHistoryFile(name: ConfigName, file: string): unknown {
 
 // ---------- .env: write-only from the UI ----------
 
-const ENV_FILE = path.join(ROOT, '.env');
+/** ENV_FILE points the demo (and tests) at another file. */
+const ENV_FILE = process.env.ENV_FILE ? path.resolve(process.env.ENV_FILE) : path.join(ROOT, '.env');
 
 /** Keys the UI may set. Values are never sent back to the browser. ALLOW_REAL_SPINS is deliberately absent. */
 export function editableEnvKeys(siteIds: string[]): { key: string; group: string; secret: boolean }[] {

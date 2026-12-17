@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p web",
     "ui": "tsx ui/server.ts",
     "build:web": "vite build",
-    "dev:web": "vite"
+    "dev:web": "vite",
+    "demo": "tsx scripts/demo.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.55.0",
