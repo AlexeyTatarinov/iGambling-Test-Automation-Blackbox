@@ -1,17 +1,20 @@
 /**
- * Runs Playwright one run at a time, keeps every run in data/runs/<id>
- * (log, results, HTML report, screenshots) and sends alerts after each run.
- * Used by the web UI and by scripts/scheduler.ts.
+ * Runs Playwright one run at a time. Each run gets a folder data/runs/<id>
+ * (log, results.json, HTML report, screenshots, videos, traces); its metadata
+ * and per-test results go to the database. Used by the web UI and by
+ * scripts/scheduler.ts.
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadSettings } from '../config/settings';
+import { getDb, tx } from './db';
 import { notifyAfterRun } from './notify';
+import { RUNS, ROOT } from './paths';
 import { readResults, summarize, type RunSummary, type TestResult } from './results';
-import { DATA, readEnvFile, ROOT } from './store';
+import { readEnvFile } from './store';
 
-export const RUNS = path.join(DATA, 'runs');
+export { RUNS };
 
 export interface RunRequest {
   /** Playwright project names, e.g. ["demo-casino-co:public"]. */
@@ -32,44 +35,114 @@ export interface RunMeta extends RunRequest {
   finishedAt?: string;
   exitCode?: number | null;
   summary?: RunSummary;
-  /** Failures as ids, so lists need not read the whole result. */
-  failedIds?: string[];
-  errors?: string[];
-  hasHtml?: boolean;
+  errors: string[];
+  hasHtml: boolean;
+}
+
+/** A test result with its attachments, as the UI shows it. */
+export interface StoredResult extends TestResult {
+  runId: string;
+  attachments: (TestResult['attachments'][number] & { id: number })[];
 }
 
 const runDir = (id: string) => path.join(RUNS, id);
-const metaFile = (id: string) => path.join(runDir(id), 'meta.json');
 
-function saveMeta(meta: RunMeta): void {
-  fs.mkdirSync(runDir(meta.id), { recursive: true });
-  fs.writeFileSync(metaFile(meta.id), JSON.stringify(meta, null, 2));
+function rowToMeta(r: any): RunMeta {
+  return {
+    id: r.id,
+    label: r.label,
+    trigger: r.trigger,
+    scheduleId: r.schedule_id ?? undefined,
+    projects: JSON.parse(r.projects),
+    targets: JSON.parse(r.targets),
+    grep: r.grep ?? undefined,
+    status: r.status,
+    createdAt: r.created_at,
+    startedAt: r.started_at ?? undefined,
+    finishedAt: r.finished_at ?? undefined,
+    exitCode: r.exit_code,
+    summary:
+      r.total == null
+        ? undefined
+        : { passed: r.passed, failed: r.failed, flaky: r.flaky, skipped: r.skipped, total: r.total, duration: r.duration },
+    errors: JSON.parse(r.errors),
+    hasHtml: !!r.has_html,
+  };
+}
+
+function saveMeta(m: RunMeta): void {
+  const s = m.summary;
+  getDb()
+    .prepare(
+      `INSERT INTO runs (id,label,trigger,schedule_id,projects,targets,grep,status,created_at,started_at,finished_at,exit_code,
+         passed,failed,flaky,skipped,total,duration,errors,has_html)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+       ON CONFLICT(id) DO UPDATE SET status=excluded.status, started_at=excluded.started_at, finished_at=excluded.finished_at,
+         exit_code=excluded.exit_code, passed=excluded.passed, failed=excluded.failed, flaky=excluded.flaky, skipped=excluded.skipped,
+         total=excluded.total, duration=excluded.duration, errors=excluded.errors, has_html=excluded.has_html`,
+    )
+    .run(
+      m.id, m.label, m.trigger, m.scheduleId ?? null, JSON.stringify(m.projects), JSON.stringify(m.targets ?? []), m.grep ?? null,
+      m.status, m.createdAt, m.startedAt ?? null, m.finishedAt ?? null, m.exitCode ?? null, s?.passed ?? null, s?.failed ?? null,
+      s?.flaky ?? null, s?.skipped ?? null, s?.total ?? null, s?.duration ?? null, JSON.stringify(m.errors), m.hasHtml ? 1 : 0,
+    );
 }
 
 export function readMeta(id: string): RunMeta | undefined {
-  if (!/^[\w-]+$/.test(id) || !fs.existsSync(metaFile(id))) return undefined;
-  return JSON.parse(fs.readFileSync(metaFile(id), 'utf8'));
+  const r = getDb().prepare('SELECT * FROM runs WHERE id = ?').get(id);
+  return r ? rowToMeta(r) : undefined;
 }
 
-export function listRuns(): RunMeta[] {
-  if (!fs.existsSync(RUNS)) return [];
-  return fs
-    .readdirSync(RUNS)
-    .map((id) => readMeta(id))
-    .filter((m): m is RunMeta => !!m)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+export function listRuns(limit = 1000): RunMeta[] {
+  return getDb().prepare('SELECT * FROM runs ORDER BY created_at DESC LIMIT ?').all(limit).map(rowToMeta);
 }
 
-export function readRunTests(id: string): TestResult[] {
-  const f = path.join(runDir(id), 'tests.json');
-  return fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : [];
+export function rowToResult(r: any, attachments: StoredResult['attachments'] = []): StoredResult {
+  return {
+    runId: r.run_id,
+    id: r.test_id,
+    project: r.project,
+    key: r.key,
+    file: r.file,
+    line: r.line,
+    title: r.title,
+    status: r.status,
+    duration: r.duration,
+    retries: r.retries,
+    error: r.error ?? undefined,
+    skipReason: r.skip_reason ?? undefined,
+    attachments,
+  };
+}
+
+export function attachmentsOf(runId: string): Map<string, StoredResult['attachments']> {
+  const rows = getDb().prepare('SELECT * FROM attachments WHERE run_id = ? ORDER BY id').all(runId) as any[];
+  const out = new Map<string, StoredResult['attachments']>();
+  for (const a of rows) {
+    if (!out.has(a.test_id)) out.set(a.test_id, []);
+    out.get(a.test_id)!.push({ id: a.id, name: a.name, contentType: a.content_type, path: a.path });
+  }
+  return out;
+}
+
+export function readRunTests(id: string): StoredResult[] {
+  const atts = attachmentsOf(id);
+  return getDb()
+    .prepare('SELECT * FROM results WHERE run_id = ? ORDER BY file, line, project')
+    .all(id)
+    .map((r: any) => rowToResult(r, atts.get(r.test_id) ?? []));
 }
 
 export function readLog(id: string, from: number): { text: string; next: number } {
   const f = path.join(runDir(id), 'log.txt');
-  if (!fs.existsSync(f)) return { text: '', next: from };
+  if (!/^[\w-]+$/.test(id) || !fs.existsSync(f)) return { text: '', next: from };
   const buf = fs.readFileSync(f);
   return { text: buf.subarray(from).toString('utf8'), next: buf.length };
+}
+
+export function deleteRun(id: string): void {
+  getDb().prepare('DELETE FROM runs WHERE id = ?').run(id);
+  fs.rmSync(runDir(id), { recursive: true, force: true });
 }
 
 export function runPath(id: string): string {
@@ -82,13 +155,12 @@ class RunManager {
 
   constructor() {
     // Runs cut off by a restart of the server.
-    for (const m of listRuns()) {
-      if (m.status === 'running' || m.status === 'queued') {
-        m.status = 'error';
-        m.errors = [...(m.errors ?? []), 'Сервер перезапустился во время прогона'];
-        saveMeta(m);
-      }
-    }
+    getDb()
+      .prepare(
+        `UPDATE runs SET status='error', errors=json_insert(errors,'$[#]','The server restarted during the run')
+         WHERE status IN ('running','queued')`,
+      )
+      .run();
   }
 
   get active(): RunMeta | undefined {
@@ -100,14 +172,13 @@ class RunManager {
   }
 
   enqueue(req: RunRequest): RunMeta {
-    if (!req.projects.length) throw new Error('Не выбрано ни одного набора тестов');
+    if (!req.projects.length) throw new Error('No test projects selected');
     // A scheduled run that is already waiting is not queued twice.
-    if (req.scheduleId && this.queue.some((q) => q.scheduleId === req.scheduleId)) {
-      return this.queue.find((q) => q.scheduleId === req.scheduleId)!;
-    }
+    const waiting = req.scheduleId && this.queue.find((q) => q.scheduleId === req.scheduleId);
+    if (waiting) return waiting;
     const now = new Date();
     const id = `${now.toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-')}-${Math.random().toString(36).slice(2, 6)}`;
-    const meta: RunMeta = { ...req, id, status: 'queued', createdAt: now.toISOString() };
+    const meta: RunMeta = { ...req, targets: req.targets ?? [], id, status: 'queued', createdAt: now.toISOString(), errors: [], hasHtml: false };
     saveMeta(meta);
     this.queue.push(meta);
     void this.next();
@@ -186,13 +257,13 @@ class RunManager {
       this.finish(meta, exitCode, stopped);
     } catch (e) {
       meta.status = 'error';
-      meta.errors = [...(meta.errors ?? []), (e as Error).message];
+      meta.errors.push((e as Error).message);
       saveMeta(meta);
     }
     try {
-      if (!stopped) await notifyAfterRun(meta, readRunTests(meta.id), listRuns());
+      if (!stopped) await notifyAfterRun(meta);
     } catch (e) {
-      fs.appendFileSync(path.join(dir, 'log.txt'), `\nУведомление не отправлено: ${(e as Error).message}\n`);
+      fs.appendFileSync(path.join(dir, 'log.txt'), `\nAlert not sent: ${(e as Error).message}\n`);
     }
     this.prune();
     void this.next();
@@ -201,12 +272,10 @@ class RunManager {
   private finish(meta: RunMeta, exitCode: number | null, stopped: boolean): void {
     const dir = runDir(meta.id);
     const { tests, errors } = readResults(dir);
-    fs.writeFileSync(path.join(dir, 'tests.json'), JSON.stringify(tests));
     meta.exitCode = exitCode;
     meta.finishedAt = new Date().toISOString();
     meta.summary = summarize(tests);
-    meta.failedIds = tests.filter((t) => t.status === 'failed').map((t) => t.id);
-    meta.errors = [...(meta.errors ?? []), ...errors];
+    meta.errors.push(...errors);
     if (!tests.length && !stopped) {
       // Playwright stopped before running anything: the reason is at the end of the log.
       const tail = fs.readFileSync(path.join(dir, 'log.txt'), 'utf8').trim().split('\n').slice(-8).join('\n');
@@ -216,17 +285,34 @@ class RunManager {
     if (stopped) meta.status = 'stopped';
     else if (!tests.length && exitCode !== 0) meta.status = 'error';
     else meta.status = meta.summary.failed ? 'failed' : 'passed';
-    saveMeta(meta);
+
+    const db = getDb();
+    const insResult = db.prepare(`INSERT OR REPLACE INTO results
+      (run_id,test_id,project,site,kind,key,file,line,title,status,duration,retries,error,skip_reason)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+    const insAtt = db.prepare('INSERT INTO attachments (run_id,test_id,name,content_type,path) VALUES (?,?,?,?,?)');
+    tx(() => {
+      saveMeta(meta);
+      for (const t of tests) {
+        const [site, kind] = t.project.includes(':') ? t.project.split(':') : [null, t.project];
+        insResult.run(meta.id, t.id, t.project, site, kind, t.key, t.file, t.line, t.title, t.status, t.duration, t.retries, t.error ?? null, t.skipReason ?? null);
+        for (const a of t.attachments) insAtt.run(meta.id, t.id, a.name, a.contentType, a.path);
+      }
+    });
   }
 
-  /** Keeps the newest settings.keepRuns runs. */
+  /** Keeps the newest settings.keepRuns runs, with their files. */
   private prune(): void {
     const keep = loadSettings().keepRuns;
-    for (const old of listRuns().slice(keep)) {
-      if (old.status === 'running' || old.status === 'queued') continue;
-      fs.rmSync(runDir(old.id), { recursive: true, force: true });
-    }
+    const old = getDb()
+      .prepare(`SELECT id FROM runs WHERE status NOT IN ('running','queued') ORDER BY created_at DESC LIMIT -1 OFFSET ?`)
+      .all(keep) as { id: string }[];
+    for (const r of old) deleteRun(r.id);
   }
 }
 
-export const runs = new RunManager();
+let manager: RunManager | undefined;
+/** Created on first use, so importing this module does not open the database. */
+export function runs(): RunManager {
+  return (manager ??= new RunManager());
+}

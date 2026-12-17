@@ -11,7 +11,7 @@ import { runSchedule, startScheduler } from '../lib/scheduler';
 if (process.argv.includes('--once')) {
   for (const s of loadSettings().schedules.filter((x) => x.enabled)) runSchedule(s);
   const timer = setInterval(() => {
-    if (!runs.active && !runs.queued.length) {
+    if (!runs().active && !runs().queued.length) {
       clearInterval(timer);
       process.exit(0);
     }

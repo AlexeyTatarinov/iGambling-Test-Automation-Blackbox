@@ -1,32 +1,20 @@
 /**
  * Telegram alerts after scheduled runs: only what changed — new failures and
- * fixed ones — compared with the last earlier run of the same test.
- * Failures marked "ignored" in the UI are never reported. Without TELEGRAM_*
- * the message is printed to the log.
+ * fixed ones — compared with the previous result of the same test.
+ * Failures marked "ignored" are never reported. Without TELEGRAM_* the
+ * message is printed to the log.
  */
 import { loadSettings } from '../config/settings';
-import { errorHeadline, type TestResult } from './results';
+import { getDb } from './db';
+import { errorHeadline } from './results';
 import type { RunMeta } from './runner';
-import { readRunTests } from './runner';
-import { readEnvFile, readTriage } from './store';
+import { readEnvFile } from './store';
 
 const VERDICT_LABEL: Record<string, string> = {
-  'site-bug': 'баг сайта',
-  'test-bug': 'баг теста',
-  environment: 'окружение',
+  'site-bug': 'site bug',
+  'test-bug': 'test bug',
+  environment: 'environment',
 };
-
-/** Status of a test in the newest run before `before` that contains it. */
-export function previousStatus(id: string, before: RunMeta, history: RunMeta[], cache = new Map<string, TestResult[]>()) {
-  for (const run of history) {
-    if (run.createdAt >= before.createdAt || !run.summary) continue;
-    if (!run.projects.includes(id.split('|')[0])) continue;
-    if (!cache.has(run.id)) cache.set(run.id, readRunTests(run.id));
-    const t = cache.get(run.id)!.find((x) => x.id === id);
-    if (t) return t.status;
-  }
-  return undefined;
-}
 
 export async function sendTelegram(text: string): Promise<void> {
   const env = { ...process.env, ...readEnvFile() };
@@ -44,41 +32,46 @@ export async function sendTelegram(text: string): Promise<void> {
   if (!res.ok) throw new Error(`Telegram: ${res.status} ${await res.text()}`);
 }
 
-export async function notifyAfterRun(run: RunMeta, tests: TestResult[], history: RunMeta[]): Promise<void> {
+export async function notifyAfterRun(run: RunMeta): Promise<void> {
   if (run.trigger !== 'schedule') return;
   const settings = loadSettings().notify;
-  const triage = readTriage();
+  const db = getDb();
   const reportUrl = { ...process.env, ...readEnvFile() }.REPORT_URL;
   const lines: string[] = [];
 
   if (run.status === 'error' && settings.runErrors) {
-    lines.push(`⚠️ ${run.label}: прогон не завершился`, ...(run.errors ?? []).slice(0, 3).map((e) => `• ${errorHeadline(e)}`));
+    lines.push(`⚠️ ${run.label}: the run did not finish`, ...run.errors.slice(0, 3).map((e) => `• ${errorHeadline(e)}`));
   }
 
-  const cache = new Map<string, TestResult[]>();
-  const fresh: TestResult[] = [];
-  const fixed: TestResult[] = [];
-  for (const t of tests) {
-    if (triage[t.id]?.verdict === 'ignored') continue;
-    const before = previousStatus(t.id, run, history, cache);
-    if (t.status === 'failed' && before !== 'failed') fresh.push(t);
-    if ((t.status === 'passed' || t.status === 'flaky') && before === 'failed') fixed.push(t);
-  }
+  // Each test of this run with its status in the newest earlier run that had it.
+  const rows = db
+    .prepare(
+      `SELECT r.test_id, r.project, r.title, r.status, r.error, t.verdict,
+         (SELECT p.status FROM results p JOIN runs pr ON pr.id = p.run_id
+          WHERE p.test_id = r.test_id AND pr.created_at < ? AND p.status != 'skipped'
+          ORDER BY pr.created_at DESC LIMIT 1) AS before
+       FROM results r LEFT JOIN triage t ON t.test_id = r.test_id
+       WHERE r.run_id = ?`,
+    )
+    .all(run.createdAt, run.id) as any[];
+  const active = rows.filter((r) => r.verdict !== 'ignored');
+  const fresh = active.filter((r) => r.status === 'failed' && r.before !== 'failed');
+  const fixed = active.filter((r) => (r.status === 'passed' || r.status === 'flaky') && r.before === 'failed');
 
   if (settings.newFailures && fresh.length) {
-    lines.push('', `🔴 Новые падения (${fresh.length}):`);
+    lines.push('', `🔴 New failures (${fresh.length}):`);
     for (const t of fresh) {
-      const v = triage[t.id] ? ` [${VERDICT_LABEL[triage[t.id].verdict]}]` : '';
+      const v = t.verdict ? ` [${VERDICT_LABEL[t.verdict]}]` : '';
       lines.push(`• [${t.project}] ${t.title}${v}`, `  ${errorHeadline(t.error)}`);
     }
   }
   if (settings.fixed && fixed.length) {
-    lines.push('', `🟢 Починилось (${fixed.length}):`, ...fixed.map((t) => `• [${t.project}] ${t.title}`));
+    lines.push('', `🟢 Fixed (${fixed.length}):`, ...fixed.map((t) => `• [${t.project}] ${t.title}`));
   }
   if (!lines.length) return;
 
   const s = run.summary;
-  lines.unshift(`🧪 ${run.label}: ${s ? `${s.failed} падает, ${s.passed} ок, ${s.skipped} пропущено` : run.status}`);
-  if (reportUrl) lines.push('', `${reportUrl.replace(/\/$/, '')}/#/runs/${run.id}`);
+  lines.unshift(`🧪 ${run.label}: ${s ? `${s.failed} failed, ${s.passed} passed, ${s.skipped} skipped` : run.status}`);
+  if (reportUrl) lines.push('', `${reportUrl.replace(/\/$/, '')}/admin/runs/${run.id}`);
   await sendTelegram(lines.join('\n').replace(/^\n+/, ''));
 }

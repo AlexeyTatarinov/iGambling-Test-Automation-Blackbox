@@ -13,7 +13,7 @@ export function projectsFor(kinds: string[], siteIds: string[]): string[] {
 }
 
 export function runSchedule(s: Schedule) {
-  return runs.enqueue({
+  return runs().enqueue({
     projects: projectsFor(s.kinds, s.sites),
     label: s.name,
     trigger: 'schedule',
