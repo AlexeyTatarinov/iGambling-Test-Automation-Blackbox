@@ -11,5 +11,5 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable"]
   },
   "include": ["**/*.ts"],
-  "exclude": ["node_modules", "reports", "test-results", "data", "ui/public"]
+  "exclude": ["node_modules", "reports", "test-results", "data", "ui/public", "ui/dist", "web", "vite.config.ts"]
 }

@@ -9,11 +9,11 @@ services:
     ipc: host                # Chromium needs shared memory
     init: true
     ports:
-      # Web UI on the VPS itself. Reach it through an SSH tunnel or a reverse proxy with HTTPS,
-      # and set UI_PASSWORD in .env: reports contain screenshots of the test account.
+      # Web UI on the VPS itself. Reach it through an SSH tunnel or a reverse proxy with HTTPS
+      # (then set SECURE_COOKIES=1): reports contain screenshots of the test account.
       - "127.0.0.1:8090:8090"
     volumes:
       - ./.env:/app/.env       # proxies, accounts, Telegram: edited from the UI
       - ./config:/app/config   # sites, games, bonuses, checks, schedule: edited from the UI
-      - ./data:/app/data       # runs (reports, screenshots), triage, config history
+      - ./data:/app/data       # database, runs (reports, screenshots), config history
       - ./.auth:/app/.auth     # saved logins of the test accounts

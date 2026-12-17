@@ -72,6 +72,6 @@ export async function notifyAfterRun(run: RunMeta): Promise<void> {
 
   const s = run.summary;
   lines.unshift(`🧪 ${run.label}: ${s ? `${s.failed} failed, ${s.passed} passed, ${s.skipped} skipped` : run.status}`);
-  if (reportUrl) lines.push('', `${reportUrl.replace(/\/$/, '')}/admin/runs/${run.id}`);
+  if (reportUrl) lines.push('', `${reportUrl.replace(/\/$/, '')}/runs/${run.id}`);
   await sendTelegram(lines.join('\n').replace(/^\n+/, ''));
 }

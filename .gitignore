@@ -10,3 +10,4 @@ data/
 .claude/
 *.db
 *.db-*
+ui/dist/
