@@ -1,0 +1,18 @@
+[
+  {
+    "id": "promo-page-es",
+    "name": "Страница бонусов открывается",
+    "enabled": true,
+    "auth": false,
+    "sites": [],
+    "langs": ["es"],
+    "path": "/promo",
+    "expectStatus": 200,
+    "mustContain": ["Bonos"],
+    "mustNotContain": ["undefined", "NaN", "{{"],
+    "visibleSelectors": [],
+    "noErrors": true,
+    "maxLoadSeconds": 20,
+    "note": "Пример проверки без кода: её можно изменить или удалить в интерфейсе"
+  }
+]

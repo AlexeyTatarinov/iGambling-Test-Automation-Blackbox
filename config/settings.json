@@ -1,0 +1,25 @@
+{
+  "workers": 3,
+  "retries": 1,
+  "keepRuns": 200,
+  "schedules": [
+    {
+      "id": "public",
+      "name": "Публичные проверки",
+      "cron": "*/30 * * * *",
+      "kinds": ["public"],
+      "sites": [],
+      "enabled": true
+    },
+    {
+      "id": "auth",
+      "name": "Проверки под тестовым аккаунтом",
+      "cron": "15 */2 * * *",
+      "kinds": ["auth"],
+      "sites": [],
+      "enabled": true
+    }
+  ],
+  "disabledTests": [],
+  "notify": { "newFailures": true, "fixed": true, "runErrors": true }
+}

@@ -1,0 +1,38 @@
+[
+  {
+    "id": "EXAMPLE_welcome_100",
+    "description": "EXAMPLE: 100% on the first deposit, wager x35 of the bonus",
+    "matchPercent": 100,
+    "maxBonus": {
+      "COP": 1000000,
+      "ARS": 300000,
+      "MXN": 5000,
+      "CLP": 250000,
+      "BRL": 1500
+    },
+    "minDeposit": {
+      "COP": 18000,
+      "ARS": 5000,
+      "MXN": 100,
+      "CLP": 5000,
+      "BRL": 20
+    },
+    "wager": {
+      "multiplier": 35,
+      "base": "bonus"
+    },
+    "maxBet": {
+      "COP": 20000,
+      "ARS": 5000,
+      "MXN": 100,
+      "CLP": 5000,
+      "BRL": 25
+    },
+    "contribution": {
+      "slots": 100,
+      "instant": 50,
+      "live": 10
+    },
+    "expiresInHours": 168
+  }
+]

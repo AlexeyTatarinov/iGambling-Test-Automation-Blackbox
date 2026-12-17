@@ -1,0 +1,71 @@
+import tls from 'node:tls';
+import { ALL_LANGS } from '../../config/sites';
+import { attachJson, expect, test } from '../../lib/fixtures';
+import { bareCurrencyCodes, FIAT_CODES } from '../../lib/money';
+
+for (const lang of ALL_LANGS) {
+  test(`home page /${lang} loads without errors`, async ({ page, site, problems }) => {
+    test.skip(!site.languages.includes(lang), `${site.id} has no ${lang}`);
+    const res = await page.goto(`/${lang}`);
+    expect(res?.status(), 'HTTP status of the home page').toBe(200);
+    await expect(page.locator('html')).toHaveAttribute('lang', new RegExp(`^${lang}`));
+    await page.waitForTimeout(5000); // let lazy widgets load and fail
+    await test.info().attach('home.png', { body: await page.screenshot(), contentType: 'image/png' });
+
+    expect.soft(problems.of('page-error'), 'uncaught JS exceptions').toEqual([]);
+    expect.soft(problems.of('http-error', 'request-failed'), 'failed requests to the site').toEqual([]);
+    expect.soft(problems.of('console-error'), 'console errors').toEqual([]);
+  });
+
+  test(`key pages /${lang}/* answer 200`, async ({ request, site }) => {
+    test.skip(!site.languages.includes(lang), `${site.id} has no ${lang}`);
+    const bad: string[] = [];
+    for (const route of site.routes) {
+      const res = await request.get(`/${lang}${route}`, { maxRedirects: 5, timeout: 60_000 });
+      if (res.status() !== 200) bad.push(`${res.status()} /${lang}${route}`);
+    }
+    expect(bad).toEqual([]);
+  });
+}
+
+test('no amount is missing next to a currency (home page)', async ({ page, site }) => {
+  await page.goto(`/${site.defaultLanguage}`);
+  await page.waitForTimeout(6000);
+  const bare = await page.evaluate(bareCurrencyCodes, FIAT_CODES);
+  await attachJson('bare-currency-codes.json', bare);
+  expect(bare, 'currency shown without an amount').toEqual([]);
+});
+
+test('unknown URL answers 404', async ({ request, site }) => {
+  const path = `/${site.defaultLanguage}/qa-check-missing-page-${Date.now()}`;
+  const res = await request.get(path, { maxRedirects: 0, timeout: 60_000 });
+  const where = res.headers()['location'] ? ` → redirects to ${res.headers()['location']}` : '';
+  // A 200 page or a redirect to home ("soft 404") hides broken links and hurts SEO.
+  expect(res.status(), `${path} answered ${res.status()}${where}`).toBe(404);
+});
+
+test('hreflang alternates are declared', async ({ page, site }) => {
+  test.skip(site.languages.length < 2, 'single-language site');
+  await page.goto(`/${site.defaultLanguage}`);
+  const links = await page.locator('link[rel="alternate"][hreflang]').evaluateAll((els) =>
+    els.map((e) => `${e.getAttribute('hreflang')} ${e.getAttribute('href')}`),
+  );
+  await attachJson('hreflang.json', links);
+  expect(links.length, 'hreflang links for each language').toBeGreaterThanOrEqual(site.languages.length);
+});
+
+test('TLS certificate is valid for 14+ more days', async ({ site }) => {
+  const host = new URL(site.baseUrl).hostname;
+  const validTo = await new Promise<Date>((resolve, reject) => {
+    const socket = tls.connect({ host, port: 443, servername: host, timeout: 15_000 }, () => {
+      const cert = socket.getPeerCertificate();
+      socket.end();
+      resolve(new Date(cert.valid_to));
+    });
+    socket.on('error', reject);
+    socket.on('timeout', () => reject(new Error(`TLS timeout for ${host}`)));
+  });
+  const days = (validTo.getTime() - Date.now()) / 86_400_000;
+  test.info().annotations.push({ type: 'cert-valid-to', description: validTo.toISOString() });
+  expect(days, `certificate of ${host} expires ${validTo.toISOString()}`).toBeGreaterThan(14);
+});

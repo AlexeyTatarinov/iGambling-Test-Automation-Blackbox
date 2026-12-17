@@ -1,0 +1,92 @@
+{
+  "common": {
+    "ignoredProblems": [
+      "/sentry-ingest/",
+      "/datadome/i",
+      "/zdassets|zendesk/i",
+      "/googletagmanager/"
+    ],
+    "textAllowlist": [
+      "/^(Pragmatic Play|Play'n GO|Playson|Red Tiger|NetEnt|Evolution|Hacksaw( Gaming)?|Booming Games|Kalamba Games|Live Vegas|Lucky Streak|Funky Games)$/i",
+      "/^Drops ?& ?Wins$/i",
+      "/^[\\w'.]+( [\\w'.]+)? (Games|Gaming)$/i",
+      "/^\\w*\\d\\w*$/"
+    ]
+  },
+  "sites": [
+    {
+      "id": "demo-casino-co",
+      "brand": "DEMOCASINO",
+      "baseUrl": "https://demo-casino.example",
+      "mirrors": [
+        "https://demo-casino-mirror.example"
+      ],
+      "geo": "CO",
+      "currency": "COP",
+      "languages": [
+        "es",
+        "en",
+        "pt"
+      ],
+      "defaultLanguage": "es",
+      "locale": "es-CO",
+      "timezoneId": "America/Bogota",
+      "proxyEnv": "PROXY_CO",
+      "viewport": {
+        "width": 800,
+        "height": 860
+      },
+      "routes": [
+        "",
+        "/promo",
+        "/casino/slots",
+        "/casino/live-casino",
+        "/casino/instant-games",
+        "/terms-and-conditions",
+        "/privacy",
+        "/responsible-gambling",
+        "/login",
+        "/registration"
+      ],
+      "enabled": true,
+      "ignoredProblems": [],
+      "textAllowlist": []
+    },
+    {
+      "id": "demo-casino-br",
+      "brand": "DEMOCASINO",
+      "baseUrl": "https://br.demo-casino.example",
+      "mirrors": [],
+      "geo": "BR",
+      "currency": "BRL",
+      "languages": [
+        "es",
+        "en",
+        "pt"
+      ],
+      "defaultLanguage": "pt",
+      "locale": "pt-BR",
+      "timezoneId": "America/Sao_Paulo",
+      "proxyEnv": "PROXY_BR",
+      "viewport": {
+        "width": 800,
+        "height": 860
+      },
+      "routes": [
+        "",
+        "/promo",
+        "/casino/slots",
+        "/casino/live-casino",
+        "/casino/instant-games",
+        "/terms-and-conditions",
+        "/privacy",
+        "/responsible-gambling",
+        "/login",
+        "/registration"
+      ],
+      "enabled": false,
+      "ignoredProblems": [],
+      "textAllowlist": []
+    }
+  ]
+}

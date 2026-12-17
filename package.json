@@ -1,0 +1,33 @@
+{
+  "name": "igambling-test-automation",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Black-box QA runner for LatAm casino sites: web checks, translations, balance, bonuses, games",
+  "scripts": {
+    "test": "playwright test",
+    "test:unit": "playwright test --project=unit",
+    "login": "tsx scripts/login.ts",
+    "notify": "tsx scripts/notify.ts",
+    "schedule": "tsx scripts/scheduler.ts",
+    "report": "playwright show-report reports/html",
+    "typecheck": "tsc --noEmit",
+    "ui": "tsx ui/server.ts"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.55.0",
+    "@types/express": "^4.17.25",
+    "@types/node": "^22.0.0",
+    "@types/node-cron": "^3.0.11",
+    "@types/pngjs": "^6.0.5",
+    "typescript": "^5.6.0"
+  },
+  "dependencies": {
+    "cron-parser": "^4.9.0",
+    "dotenv": "^16.4.5",
+    "express": "^4.22.3",
+    "node-cron": "^3.0.3",
+    "pixelmatch": "^5.3.0",
+    "pngjs": "^7.0.0",
+    "tsx": "^4.19.0"
+  }
+}
