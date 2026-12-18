@@ -15,6 +15,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import cron from 'node-cron';
 import { loadSettings, type Settings } from '../config/settings';
 import { authFile, loadSites, readSiteFile } from '../config/sites';
+import { normalizeProxy } from '../lib/proxy';
 import {
   audit,
   createUser,
@@ -482,10 +483,9 @@ api.put(
       if (/[\r\n]/.test(v)) throw new Error(`${k}: one line only`);
       if (k.startsWith('PROXY_') && v) {
         try {
-          const u = new URL(v);
-          if (!/^(https?|socks5):$/.test(u.protocol)) throw new Error();
+          values[k] = normalizeProxy(v);
         } catch {
-          throw new Error(`${k}: use http://user:pass@host:port or socks5://host:port`);
+          throw new Error(`${k}: use host:port:user:pass, http://user:pass@host:port or socks5://host:port (no login)`);
         }
       }
     }

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { normalizeProxy } from '../lib/proxy';
 import { configFile } from './paths';
 
 export type Lang = 'es' | 'pt' | 'en';
@@ -97,7 +98,7 @@ export function authFile(site: Site): string {
 export function proxyFor(site: Site): { server: string; username?: string; password?: string } | undefined {
   const raw = process.env[site.proxyEnv]?.trim();
   if (!raw) return undefined;
-  const u = new URL(raw);
+  const u = new URL(normalizeProxy(raw));
   return {
     server: `${u.protocol}//${u.host}`,
     username: u.username ? decodeURIComponent(u.username) : undefined,
