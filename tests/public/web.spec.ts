@@ -1,6 +1,8 @@
 import tls from 'node:tls';
 import { ALL_LANGS } from '../../config/sites';
-import { attachJson, expect, test } from '../../lib/fixtures';
+import { attachJson, attachShot, expect, test } from '../../lib/fixtures';
+import { attachMarked, skipMedia } from '../../lib/highlight';
+import { gotoSettled } from '../../lib/i18n-checks';
 import { bareCurrencyCodes, FIAT_CODES } from '../../lib/money';
 
 for (const lang of ALL_LANGS) {
@@ -8,9 +10,9 @@ for (const lang of ALL_LANGS) {
     test.skip(!site.languages.includes(lang), `${site.id} has no ${lang}`);
     const res = await page.goto(`/${lang}`);
     expect(res?.status(), 'HTTP status of the home page').toBe(200);
-    await expect(page.locator('html')).toHaveAttribute('lang', new RegExp(`^${lang}`));
+    await expect(page.locator('html')).toHaveAttribute('lang', new RegExp(`^${lang}`), { timeout: 30_000 });
     await page.waitForTimeout(5000); // let lazy widgets load and fail
-    await test.info().attach('home.png', { body: await page.screenshot(), contentType: 'image/png' });
+    await attachShot('home', await page.screenshot());
 
     expect.soft(problems.of('page-error'), 'uncaught JS exceptions').toEqual([]);
     expect.soft(problems.of('http-error', 'request-failed'), 'failed requests to the site').toEqual([]);
@@ -29,10 +31,11 @@ for (const lang of ALL_LANGS) {
 }
 
 test('no amount is missing next to a currency (home page)', async ({ page, site }) => {
-  await page.goto(`/${site.defaultLanguage}`);
+  await gotoSettled(page, `/${site.defaultLanguage}`);
   await page.waitForTimeout(6000);
   const bare = await page.evaluate(bareCurrencyCodes, FIAT_CODES);
   await attachJson('bare-currency-codes.json', bare);
+  if (bare.length) await attachMarked(page, 'currency', bare.map((b) => b.code));
   expect(bare, 'currency shown without an amount').toEqual([]);
 });
 
@@ -46,10 +49,12 @@ test('unknown URL answers 404', async ({ request, site }) => {
 
 test('hreflang alternates are declared', async ({ page, site }) => {
   test.skip(site.languages.length < 2, 'single-language site');
-  await page.goto(`/${site.defaultLanguage}`);
-  const links = await page.locator('link[rel="alternate"][hreflang]').evaluateAll((els) =>
-    els.map((e) => `${e.getAttribute('hreflang')} ${e.getAttribute('href')}`),
-  );
+  await skipMedia(page);
+  await gotoSettled(page, `/${site.defaultLanguage}`);
+  // The frontend re-routes itself right after load: poll instead of reading once.
+  const tags = page.locator('link[rel="alternate"][hreflang]');
+  await expect.poll(() => tags.count().catch(() => 0), { timeout: 20_000 }).toBeGreaterThan(0).catch(() => {});
+  const links = await tags.evaluateAll((els) => els.map((e) => `${e.getAttribute('hreflang')} ${e.getAttribute('href')}`));
   await attachJson('hreflang.json', links);
   expect(links.length, 'hreflang links for each language').toBeGreaterThanOrEqual(site.languages.length);
 });

@@ -108,7 +108,7 @@ function Catalog() {
       )}
       <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
         <div className="seg">
-          {['all', 'public', 'auth', 'unit'].map((k) => (
+          {['all', 'public', 'games', 'auth', 'unit'].map((k) => (
             <button key={k} className={kind === k ? 'active' : ''} onClick={() => setKind(k)}>
               {k === 'all' ? t('all') : t(`kind_${k}` as 'kind_public')}
               <span className="n">{tests.filter((x) => k === 'all' || x.kind === k).length}</span>

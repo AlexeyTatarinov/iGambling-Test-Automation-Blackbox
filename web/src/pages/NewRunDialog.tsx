@@ -5,7 +5,7 @@ import { api, get, type Run, type Status } from '../api';
 import { Field, Modal, useToast } from '../components/ui';
 import { useT } from '../i18n';
 
-const KINDS = ['public', 'auth', 'unit'] as const;
+const KINDS = ['public', 'games', 'auth', 'unit'] as const;
 
 export function NewRunDialog({ onClose, preset }: { onClose: () => void; preset?: { kinds?: string[]; grep?: string; label?: string } }) {
   const t = useT();
@@ -16,7 +16,7 @@ export function NewRunDialog({ onClose, preset }: { onClose: () => void; preset?
   const sites = status.data?.sites ?? [];
   const [picked, setPicked] = useState<string[] | null>(null);
   const chosenSites = picked ?? sites.map((s) => s.id);
-  const [kinds, setKinds] = useState<string[]>(preset?.kinds ?? ['public', 'auth']);
+  const [kinds, setKinds] = useState<string[]>(preset?.kinds ?? ['public']);
   const [grep, setGrep] = useState(preset?.grep ?? '');
   const [label, setLabel] = useState(preset?.label ?? '');
   const toggle = (list: string[], v: string) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);

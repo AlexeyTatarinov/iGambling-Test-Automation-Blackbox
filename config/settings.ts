@@ -7,7 +7,7 @@ export interface Schedule {
   name: string;
   /** Cron expression in server time. */
   cron: string;
-  kinds: ('public' | 'auth' | 'unit')[];
+  kinds: ('public' | 'games' | 'auth' | 'unit')[];
   /** Site ids; empty = all enabled sites. */
   sites: string[];
   enabled: boolean;
@@ -27,9 +27,9 @@ export interface Settings {
 export const SETTINGS_FILE = configFile('settings.json');
 
 export const DEFAULT_SETTINGS: Settings = {
-  workers: 3,
+  workers: 2,
   retries: 1,
-  keepRuns: 200,
+  keepRuns: 60,
   schedules: [],
   disabledTests: [],
   notify: { newFailures: true, fixed: true, runErrors: true },

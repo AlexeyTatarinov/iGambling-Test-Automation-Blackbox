@@ -26,20 +26,26 @@ interface TestDef {
   sites?: readonly string[];
 }
 
+/** Same shape as a Playwright "expected []" diff, so lib/explain.ts can read it. */
+function found(message: string, items: Record<string, string>[]): string {
+  const body = items.flatMap((o) => ['+   Object {', ...Object.entries(o).map(([k, v]) => `+     "${k}": ${JSON.stringify(v)},`), '+   },']);
+  return [`Error: ${message}`, '', '- Array []', '+ Array [', ...body, '+ ]'].join('\n');
+}
+
 const TESTS: TestDef[] = [
   ...['es', 'en', 'pt'].map((l) => ({
     kind: 'public' as const,
     file: 'tests/public/web.spec.ts',
     title: `home page /${l} loads without errors`,
-    error: `Error: failed requests to the site\n  404 GET /static/fonts/display-bold.woff2`,
+    error: found('failed requests to the site', [{ kind: 'http-error', text: '404', url: 'https://demo-casino.example/static/fonts/display-bold.woff2' }]),
   })),
   {
     kind: 'public',
     file: 'tests/public/web.spec.ts',
     title: 'no amount is missing next to a currency (home page)',
-    error: 'Error: currency without an amount: 3 places\n  "Latest winners" card 2: "COP"\n  "Latest winners" card 3: "COP"',
+    error: found('currency shown without an amount', [{ code: 'COP', context: 'ID 48••••••2 COP' }, { code: 'COP', context: 'ID 71••••••5 COP' }]),
   },
-  { kind: 'public', file: 'tests/public/web.spec.ts', title: 'unknown page answers 404', error: 'Error: expected status 404, got 303 → /es/' },
+  { kind: 'public', file: 'tests/public/web.spec.ts', title: 'unknown URL answers 404', error: 'Error: /es/qa-check-missing-page answered 303 → redirects to /es/' },
   {
     kind: 'public',
     file: 'tests/public/web.spec.ts',
@@ -49,28 +55,28 @@ const TESTS: TestDef[] = [
   ...['es', 'en', 'pt'].map((l) => ({
     kind: 'public' as const,
     file: 'tests/public/i18n.spec.ts',
-    title: `visible text is in ${l}`,
-    error: `Error: text in another language on /${l}/promo:\n  "and get amazing bonuses!"`,
+    title: `visible text is in ${l} (logged out)`,
+    error: found(`untranslated or broken text on /${l} pages`, [{ page: `/${l}/promo`, problem: `looks like en, page language is ${l}`, text: 'and claim your reward today!' }]),
   })),
-  { kind: 'public', file: 'tests/public/mirrors.spec.ts', title: 'mirror answers and matches the main site', error: 'Error: mirror title differs' },
+  { kind: 'public', file: 'tests/public/mirrors.spec.ts', title: 'mirrors are up and serve the same site', error: 'Error: https://mirror.demo-casino.example <title> differs from the main site\n\nReceived: "November promo"' },
   ...['Pragmatic Play', '3 Oaks', 'TaDa'].map((p) => ({
     kind: 'public' as const,
     file: 'tests/public/games-demo.spec.ts',
-    title: `demo game starts: ${p}`,
-    error: `TimeoutError: game frame of ${p} did not load in 25s`,
+    title: `demo: ${p} – ${p.toLowerCase().replace(/\W+/g, '-')}-demo`,
+    error: 'Error: game iframe did not appear',
   })),
   {
     kind: 'auth',
     file: 'tests/auth/balance.spec.ts',
     title: 'header balance equals the wallet API',
-    error: 'Error: header shows 120.000 COP, wallet API says 95.500 COP',
+    error: 'Error: header shows "120.000 COP", API available = 95500',
   },
-  { kind: 'auth', file: 'tests/auth/balance.spec.ts', title: 'money amounts use one format across the page', error: 'Error: 2 formats: "1.000,00" and "1,000"' },
+  { kind: 'auth', file: 'tests/auth/balance.spec.ts', title: 'money amounts use one format across the page', error: 'Error: thousands separators mixed on the page: {".":["1.000 COP"],",":["1,000 COP"]}' },
   {
     kind: 'auth',
     file: 'tests/auth/promotions.spec.ts',
-    title: 'offers are in the account currency',
-    error: 'Error: 2 offers in ARS on a COP account: "Free bet 5.000 ARS", "Free spins 2.000 ARS"',
+    title: 'offers match the account currency and are well-formed',
+    error: found('offers', [{ id: '1201', problem: 'title shows ARS, account currency is COP', title: 'Apuesta gratis 5.000 ARS' }, { id: '1202', problem: 'title shows ARS, account currency is COP', title: 'Giros gratis 2.000 ARS' }]),
   },
   { kind: 'auth', file: 'tests/auth/bonus.spec.ts', title: 'welcome bonus is credited as in the T&C', error: 'Error: expected bonus 50.000 COP, got 45.000 COP' },
 ];
@@ -106,8 +112,8 @@ const BUGS: BugDef[] = [
   {
     title: 'English sentence on the Portuguese promo page',
     severity: 'medium',
-    description: '/pt/promo ends the hero text with "and get amazing bonuses!" in English.',
-    tests: [{ site: 'demo-casino-br', title: 'visible text is in pt' }],
+    description: '/pt/promo ends the hero text with "and claim your reward today!" in English.',
+    tests: [{ site: 'demo-casino-br', title: 'visible text is in pt (logged out)' }],
     present: [
       [20, 12],
       [5, 0],
@@ -137,7 +143,7 @@ const BUGS: BugDef[] = [
     title: 'Free bet offers in ARS on a COP account',
     severity: 'high',
     description: 'Promotions list offers in Argentine pesos to a Colombian account.',
-    tests: [{ site: 'demo-casino-co', title: 'offers are in the account currency' }],
+    tests: [{ site: 'demo-casino-co', title: 'offers match the account currency and are well-formed' }],
     present: [
       [28, 22],
       [16, 13],
@@ -150,7 +156,7 @@ const BUGS: BugDef[] = [
     title: 'Unknown pages redirect to the home page instead of 404',
     severity: 'medium',
     description: 'Any unknown path answers 303 → /es/ (soft 404): search engines index the home page under random URLs.',
-    tests: [{ site: 'demo-casino-co', title: 'unknown page answers 404' }],
+    tests: [{ site: 'demo-casino-co', title: 'unknown URL answers 404' }],
     present: [[30, 0]],
     shot: 'notfound',
     mark: { target: 'url', note: 'Unknown URL shows the home page' },
@@ -159,7 +165,7 @@ const BUGS: BugDef[] = [
     title: 'Mirror shows last month’s banner',
     severity: 'low',
     description: 'The mirror serves a cached home page. Agreed with the team: not a bug, mirrors are cached for 30 days.',
-    tests: [{ site: 'demo-casino-co', title: 'mirror answers and matches the main site' }],
+    tests: [{ site: 'demo-casino-co', title: 'mirrors are up and serve the same site' }],
     present: [[24, 18]],
     shot: 'home',
     mark: { target: 'title', note: 'Old banner' },
@@ -173,7 +179,7 @@ const OTHER: { site: string; title: string; verdict: Verdict; note: string; fail
   // Not reviewed yet: what the admin sees on the Failures page.
   { site: 'demo-casino-co', title: 'money amounts use one format across the page', verdict: 'site-bug', note: '', failing: (d) => d <= 1 },
   { site: 'demo-casino-br', title: 'welcome bonus is credited as in the T&C', verdict: 'site-bug', note: '', failing: (d) => d === 0 },
-  { site: 'demo-casino-br', title: 'demo game starts: TaDa', verdict: 'environment', note: 'The provider blocks the proxy IP range now and then.', failing: (d) => d % 4 === 1 },
+  { site: 'demo-casino-br', title: 'demo: TaDa – tada-demo', verdict: 'environment', note: 'The provider blocks the proxy IP range now and then.', failing: (d) => d % 4 === 1 },
 ];
 
 const isPresent = (b: BugDef, daysAgo: number) => b.present.some(([from, to]) => daysAgo <= from && daysAgo >= to);
@@ -304,7 +310,7 @@ const TILES = `<h2>Slots</h2><div class="grid">${'<div class="tile"></div>'.repe
 
 const SCREENS: Record<string, string> = {
   home: PAGE(`${HEADER()}<div class="hero"><h1 data-mark="title">Paquete de bienvenida</h1><p>Hasta 1.000.000 COP en tus primeros depósitos</p></div>${WINNERS}${TILES}`),
-  promo: PAGE(`${HEADER()}<div class="hero" style="height:150px"><h1>Promoções</h1><p>Deposite hoje <span data-mark="english">and get amazing bonuses!</span></p></div>
+  promo: PAGE(`${HEADER()}<div class="hero" style="height:150px"><h1>Promoções</h1><p>Deposite hoje <span data-mark="english">and claim your reward today!</span></p></div>
     <div class="offer"><b>Bônus de boas-vindas 100%</b><span class="v">até R$ 1.500</span></div>
     <div class="offer"><b>Giros grátis às sextas</b><span class="v">50 giros</span></div>${TILES}`),
   balance: PAGE(`${HEADER('120.000 COP')}<div class="hero" style="height:150px"><h1>Depósito exitoso</h1><p>Se acreditaron 24.500 COP a tu cuenta</p></div>${WINNERS}${TILES}`),

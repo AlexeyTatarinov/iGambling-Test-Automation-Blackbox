@@ -1,6 +1,6 @@
 import { GAMES } from '../../config/games';
 import { attachJson, expect, test } from '../../lib/fixtures';
-import { exerciseGame, gameFrame, openGamePage, REAL_BUTTON } from '../../lib/games';
+import { exerciseGame, launchGame, openGamePage, REAL_BUTTON } from '../../lib/games';
 import { parseMoney } from '../../lib/money';
 import { BALANCE_URL, type WalletResponse } from '../../lib/wallet';
 
@@ -17,8 +17,7 @@ for (const game of GAMES.filter((g) => g.realSpin)) {
     const before = (await recorder.waitFor<WalletResponse>(BALANCE_URL))[site.currency];
 
     await openGamePage(page, site.defaultLanguage, game);
-    await page.getByRole('button', { name: REAL_BUTTON }).first().click();
-    await exerciseGame(page, await gameFrame(page), game);
+    await exerciseGame(page, await launchGame(page, REAL_BUTTON), game);
 
     const since = Date.now();
     await page.goto(`/${site.defaultLanguage}`);

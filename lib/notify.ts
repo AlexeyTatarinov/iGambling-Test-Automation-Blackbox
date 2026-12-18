@@ -5,7 +5,10 @@
  * message is printed to the log.
  */
 import { loadSettings } from '../config/settings';
+import { listUsers } from './auth';
 import { getDb } from './db';
+import { groupByCause } from './explain';
+import { withExplain } from './explain-results';
 import { errorHeadline } from './results';
 import type { RunMeta } from './runner';
 import { readEnvFile } from './store';
@@ -60,9 +63,13 @@ export async function notifyAfterRun(run: RunMeta): Promise<void> {
 
   if (settings.newFailures && fresh.length) {
     lines.push('', `🔴 New failures (${fresh.length}):`);
-    for (const t of fresh) {
+    // One line per cause, in the admin's language.
+    const lang = listUsers().find((u) => u.role === 'admin')?.lang ?? 'en';
+    for (const g of groupByCause(withExplain(fresh.map((r) => ({ ...r, id: r.test_id as string }))))) {
+      const t = g.tests[0];
       const v = t.verdict ? ` [${VERDICT_LABEL[t.verdict]}]` : '';
-      lines.push(`• [${t.project}] ${t.title}${v}`, `  ${errorHeadline(t.error)}`);
+      const sites = [...new Set(g.tests.map((x) => String(x.project).split(':')[0]))].join(', ');
+      lines.push(`• ${g.explain?.title[lang] ?? t.title}${v}`, `  ${sites}${g.tests.length > 1 ? ` (${g.tests.length})` : ''}`);
     }
   }
   if (settings.fixed && fixed.length) {

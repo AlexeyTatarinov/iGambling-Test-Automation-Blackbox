@@ -19,6 +19,8 @@ for (const site of selectedSites()) {
   projects.push(
     // Pages a visitor sees without logging in.
     { name: `${site.id}:public`, testDir: './tests/public', use },
+    // One game per provider: slow and heavy on proxy traffic, so it runs apart from the rest.
+    { name: `${site.id}:games`, testDir: './tests/games', use },
     // Logs in with credentials from .env when the saved session is missing or old.
     { name: `${site.id}:setup`, testDir: './tests/setup', testMatch: /.*\.setup\.ts$/, use },
     // Pages and data of the logged-in test account.
@@ -32,7 +34,7 @@ const runDir = process.env.RUN_DIR;
 const out = (name: string, fallback: string) => (runDir ? path.join(runDir, name) : fallback);
 
 export default defineConfig<TestOptions>({
-  timeout: 180_000,
+  timeout: 240_000,
   expect: { timeout: 15_000 },
   retries: Number(process.env.RETRIES || settings.retries),
   workers: Number(process.env.WORKERS || settings.workers),
@@ -43,11 +45,12 @@ export default defineConfig<TestOptions>({
     ['json', { outputFile: out('results.json', 'reports/results.json') }],
   ],
   use: {
-    trace: 'retain-on-failure',
+    // Only on the retry: recording every attempt of every test took gigabytes per run.
+    trace: 'on-first-retry',
     screenshot: 'only-on-failure',
-    video: 'retain-on-failure',
-    actionTimeout: 15_000,
-    navigationTimeout: 60_000,
+    video: 'on-first-retry',
+    actionTimeout: 30_000,
+    navigationTimeout: 90_000,
   },
   projects,
 });

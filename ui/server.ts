@@ -15,6 +15,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import cron from 'node-cron';
 import { loadSettings, type Settings } from '../config/settings';
 import { authFile, loadSites, readSiteFile } from '../config/sites';
+import { withExplain } from '../lib/explain-results';
 import { normalizeProxy } from '../lib/proxy';
 import {
   audit,
@@ -202,7 +203,8 @@ api.get(
   wrap((req) => {
     const bug = getBug(num(req.params.id));
     if (!bug || (bug.closed && req.user!.role !== 'admin')) throw Object.assign(new Error('Bug not found'), { status: 404 });
-    const evidence = bugEvidence(bug).map((r) => ({
+    const evidence = withExplain(bugEvidence(bug)).map((r) => ({
+      explain: r.explain,
       title: r.title,
       project: r.project,
       runId: r.runId,
@@ -303,7 +305,7 @@ api.get(
   wrap((req) => {
     const meta = readMeta(String(req.params.id));
     if (!meta) throw Object.assign(new Error('Run not found'), { status: 404 });
-    return { meta, tests: readRunTests(meta.id) };
+    return { meta, tests: withExplain(readRunTests(meta.id)) };
   }),
 );
 
@@ -339,7 +341,7 @@ api.post(
 
 // tests, triage, bugs
 
-api.get('/tests/state', wrap(() => testStates()));
+api.get('/tests/state', wrap(() => withExplain(testStates())));
 
 api.put(
   '/triage',

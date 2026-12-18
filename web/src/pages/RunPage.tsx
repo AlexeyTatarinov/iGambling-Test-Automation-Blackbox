@@ -1,10 +1,13 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { api, attachmentUrl, get, type Run, type TestResult, type TestState } from '../api';
+import { api, get, type Run, type TestResult, type TestState } from '../api';
+import { FailureCard, groupByCause, type Explanation } from '../components/Failure';
 import { dur, ErrorBox, fmtTime, Loading, projectLabel, RunBadge, runDuration, TestBadge, useConfirm, useToast, VerdictBadge } from '../components/ui';
 import { useT } from '../i18n';
 import { TriageDialog, useRerun } from './TriagePage';
+
+type Group = { key: string; explain?: Explanation; tests: TestResult[] };
 
 export function RunPage() {
   const t = useT();
@@ -22,13 +25,16 @@ export function RunPage() {
   const states = useQuery({ queryKey: ['tests-state'], queryFn: () => get<TestState[]>('/tests/state') });
   const [tab, setTab] = useState<'failed' | 'all' | 'log' | null>(null);
   const [filter, setFilter] = useState('');
-  const [triage, setTriage] = useState<TestResult | null>(null);
+  const [triage, setTriage] = useState<Group | null>(null);
 
   if (q.isLoading) return <Loading />;
   if (q.error) return <ErrorBox error={q.error} />;
   const { meta, tests } = q.data!;
   const live = meta.status === 'running' || meta.status === 'queued';
   const failed = tests.filter((x) => x.status === 'failed' || x.status === 'flaky');
+  const rank = { site: 0, check: 1, env: 2 };
+  const order = (g: Group) => (g.explain ? rank[g.explain.likely] : 3);
+  const groups: Group[] = groupByCause(failed).sort((a, b) => order(a) - order(b));
   const current = tab ?? (live ? 'log' : failed.length ? 'failed' : 'all');
   const triageOf = (tid: string) => states.data?.find((s) => s.id === tid)?.triage;
   const s = meta.summary;
@@ -115,7 +121,7 @@ export function RunPage() {
       <div className="tabs">
         <button className={`tab${current === 'failed' ? ' active' : ''}`} onClick={() => setTab('failed')}>
           {t('ts_failed')}
-          <span className="n">{failed.length}</span>
+          <span className="n">{groups.length}</span>
         </button>
         <button className={`tab${current === 'all' ? ' active' : ''}`} onClick={() => setTab('all')}>
           {t('results')}
@@ -128,37 +134,29 @@ export function RunPage() {
 
       {current === 'failed' && (
         <div className="card">
-          {!failed.length && <div className="empty">{t('noFailures')}</div>}
-          {failed.map((x) => (
-            <div key={x.id} className="fail-card">
-              <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap' }}>
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div className="row" style={{ gap: 8, marginBottom: 4, flexWrap: 'wrap' }}>
-                    <TestBadge status={x.status} />
-                    <VerdictBadge verdict={triageOf(x.id)?.verdict} />
-                    <span className="tag">{projectLabel(x.project)}</span>
-                  </div>
-                  <div className="fail-title">{x.title}</div>
-                  <div className="faint small mono">
-                    {x.file}:{x.line}
-                  </div>
-                </div>
-                <div className="row">
-                  <button className="btn sm primary" onClick={() => setTriage(x)}>
+          {!groups.length && <div className="empty">{t('noFailures')}</div>}
+          {groups.map((g) => (
+            <FailureCard
+              key={g.key}
+              explain={g.explain}
+              tests={g.tests}
+              badges={
+                <>
+                  {g.tests[0].status === 'flaky' && <TestBadge status="flaky" />}
+                  {triageOf(g.tests[0].id) && <VerdictBadge verdict={triageOf(g.tests[0].id)?.verdict} />}
+                </>
+              }
+              actions={
+                <>
+                  <button className="btn sm primary" onClick={() => setTriage(g)}>
                     {t('verdict')}
                   </button>
-                  <button className="btn sm" onClick={() => rerun(x)}>
+                  <button className="btn sm" onClick={() => rerun(g.tests)}>
                     ↻ {t('rerun')}
                   </button>
-                </div>
-              </div>
-              {x.error && (
-                <div className="err" style={{ marginTop: 10 }}>
-                  <pre>{x.error}</pre>
-                </div>
-              )}
-              <Attachments test={x} />
-            </div>
+                </>
+              }
+            />
           ))}
         </div>
       )}
@@ -196,7 +194,7 @@ export function RunPage() {
       )}
 
       {current === 'log' && <Log id={id} live={live} />}
-      {triage && <TriageDialog test={{ ...triage, triage: triageOf(triage.id) }} onClose={() => setTriage(null)} />}
+      {triage && <TriageDialog tests={triage.tests} explain={triage.explain} triage={triageOf(triage.tests[0].id)} onClose={() => setTriage(null)} />}
     </div>
   );
 }
@@ -209,35 +207,6 @@ function Num({ label, v, color }: { label: string; v?: number; color?: string })
         {v ?? '—'}
       </div>
     </div>
-  );
-}
-
-function Attachments({ test }: { test: TestResult }) {
-  const t = useT();
-  const imgs = test.attachments.filter((a) => a.contentType.startsWith('image/'));
-  const other = test.attachments.filter((a) => !a.contentType.startsWith('image/'));
-  const label = (n: string) => (n === 'trace' ? t('trace') : n === 'video' ? t('video') : n);
-  return (
-    <>
-      {imgs.length > 0 && (
-        <div className="shots">
-          {imgs.map((a) => (
-            <a key={a.id} href={attachmentUrl(a.id)} target="_blank" rel="noreferrer">
-              <img loading="lazy" src={attachmentUrl(a.id)} title={a.name} alt={a.name} />
-            </a>
-          ))}
-        </div>
-      )}
-      {other.length > 0 && (
-        <div className="att-links">
-          {other.map((a) => (
-            <a key={a.id} target="_blank" rel="noreferrer" href={attachmentUrl(a.id)}>
-              {label(a.name)}
-            </a>
-          ))}
-        </div>
-      )}
-    </>
   );
 }
 

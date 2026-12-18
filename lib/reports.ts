@@ -8,6 +8,8 @@ import ExcelJS from 'exceljs';
 import { chromium } from '@playwright/test';
 import { bugEvidence, dailyStats, listBugs, runsWithBugCounts, type Bug } from './bugs';
 import type { Lang } from './auth';
+import { explanationText, groupByCause } from './explain';
+import { withExplain } from './explain-results';
 import { RUNS } from './paths';
 
 const T = {
@@ -15,7 +17,7 @@ const T = {
     title: 'Отчёт о багах', generated: 'Сформирован', open: 'Открыто', fixed: 'Исправлено', reopened: 'Вернулись', closed: 'Закрыто',
     total: 'Всего багов', runs: 'Проверок за 30 дней', bug: 'Баг', severity: 'Важность', status: 'Статус', firstSeen: 'Впервые',
     lastSeen: 'Последний раз', regressions: 'Возвратов', tests: 'Тестов', description: 'Описание', date: 'Дата', run: 'Проверка',
-    found: 'Найдено багов', present: 'Есть', absent: 'Нет', history: 'История багов', chart: 'Открытые баги по дням', evidence: 'Скриншот',
+    found: 'Найдено багов', howTo: 'Как проверить', present: 'Есть', absent: 'Нет', history: 'История багов', chart: 'Открытые баги по дням', evidence: 'Скриншот',
     sev: { critical: 'критичный', high: 'высокий', medium: 'средний', low: 'низкий' },
     st: { open: 'открыт', fixed: 'исправлен', reopened: 'вернулся', closed: 'закрыт' },
   },
@@ -23,7 +25,7 @@ const T = {
     title: 'Звіт про баги', generated: 'Сформовано', open: 'Відкрито', fixed: 'Виправлено', reopened: 'Повернулися', closed: 'Закрито',
     total: 'Усього багів', runs: 'Перевірок за 30 днів', bug: 'Баг', severity: 'Важливість', status: 'Статус', firstSeen: 'Уперше',
     lastSeen: 'Востаннє', regressions: 'Повернень', tests: 'Тестів', description: 'Опис', date: 'Дата', run: 'Перевірка',
-    found: 'Знайдено багів', present: 'Є', absent: 'Немає', history: 'Історія багів', chart: 'Відкриті баги по днях', evidence: 'Скриншот',
+    found: 'Знайдено багів', howTo: 'Як перевірити', present: 'Є', absent: 'Немає', history: 'Історія багів', chart: 'Відкриті баги по днях', evidence: 'Скриншот',
     sev: { critical: 'критичний', high: 'високий', medium: 'середній', low: 'низький' },
     st: { open: 'відкритий', fixed: 'виправлений', reopened: 'повернувся', closed: 'закритий' },
   },
@@ -31,7 +33,7 @@ const T = {
     title: 'Bug report', generated: 'Generated', open: 'Open', fixed: 'Fixed', reopened: 'Reopened', closed: 'Closed',
     total: 'Total bugs', runs: 'Checks in 30 days', bug: 'Bug', severity: 'Severity', status: 'Status', firstSeen: 'First seen',
     lastSeen: 'Last seen', regressions: 'Regressions', tests: 'Tests', description: 'Description', date: 'Date', run: 'Check',
-    found: 'Bugs found', present: 'Present', absent: 'Absent', history: 'Bug timeline', chart: 'Open bugs per day', evidence: 'Screenshot',
+    found: 'Bugs found', howTo: 'How to check', present: 'Present', absent: 'Absent', history: 'Bug timeline', chart: 'Open bugs per day', evidence: 'Screenshot',
     sev: { critical: 'critical', high: 'high', medium: 'medium', low: 'low' },
     st: { open: 'open', fixed: 'fixed', reopened: 'reopened', closed: 'closed' },
   },
@@ -40,6 +42,12 @@ const T = {
 const LOCALE: Record<Lang, string> = { ru: 'ru-RU', uk: 'uk-UA', en: 'en-GB' };
 const fmt = (iso: string | undefined, lang: Lang) =>
   iso ? new Date(iso).toLocaleString(LOCALE[lang], { dateStyle: 'medium', timeStyle: 'short' }) : '—';
+
+/** How to see the bug by hand, from its latest failing checks. */
+function howTo(bug: Bug, lang: Lang): string {
+  const groups = groupByCause(withExplain(bugEvidence(bug)));
+  return groups.flatMap((g) => (g.explain ? [explanationText(g.explain, lang)] : [])).join('\n\n');
+}
 
 const reportBugs = () => listBugs().filter((b) => !b.closed);
 
@@ -66,15 +74,16 @@ export async function excelReport(lang: Lang): Promise<Buffer> {
     { header: t.regressions, key: 'reg', width: 12 },
     { header: t.tests, key: 'tests', width: 8 },
     { header: t.description, key: 'desc', width: 70 },
+    { header: t.howTo, key: 'how', width: 90 },
   ];
   for (const x of bugs) {
     const row = b.addRow({
       id: x.id, title: x.title, severity: t.sev[x.severity], status: t.st[x.status], first: fmt(x.firstSeen, lang),
-      last: fmt(x.lastSeen, lang), reg: x.regressions, tests: x.testIds.length, desc: x.description,
+      last: fmt(x.lastSeen, lang), reg: x.regressions, tests: x.testIds.length, desc: x.description, how: howTo(x, lang),
     });
     const color = { open: 'FFFEF3F2', reopened: 'FFFFFAEB', fixed: 'FFECFDF3', closed: 'FFF2F4F7' }[x.status];
     row.getCell('status').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: color } };
-    row.getCell('desc').alignment = { wrapText: true, vertical: 'top' };
+    for (const k of ['desc', 'how']) row.getCell(k).alignment = { wrapText: true, vertical: 'top' };
   }
   header(b);
 
@@ -127,7 +136,8 @@ function chartSvg(days: ReturnType<typeof dailyStats>): string {
 function evidenceHtml(bug: Bug): string {
   const ev = bugEvidence(bug);
   for (const r of ev) {
-    const img = r.attachments.find((a) => a.contentType === 'image/png');
+    const pics = r.attachments.filter((a) => a.contentType === 'image/png');
+    const img = pics.find((a) => a.name.startsWith('found-')) ?? pics[0];
     if (!img) continue;
     const file = path.join(RUNS, r.runId, img.path);
     if (!fs.existsSync(file)) continue;
@@ -139,6 +149,13 @@ function evidenceHtml(bug: Bug): string {
     return `<div class="shot"><img src="data:image/png;base64,${data}">${boxes}</div>`;
   }
   return '';
+}
+
+function bugText(b: Bug, lang: Lang): string {
+  const how = howTo(b, lang);
+  // A bug created from a failure already has this text as its description.
+  const own = b.description && !(how && b.description.includes(how.slice(0, 80))) ? `<pre>${esc(b.description)}</pre>` : '';
+  return own + (how ? `<pre>${esc(how)}</pre>` : '');
 }
 
 export async function pdfReport(lang: Lang): Promise<Buffer> {
@@ -158,7 +175,7 @@ export async function pdfReport(lang: Lang): Promise<Buffer> {
     .pill { display: inline-block; padding: 1px 8px; border-radius: 99px; color: #fff; font-size: 11px; }
     .bug { page-break-inside: avoid; border: 1px solid #e4e7ec; border-radius: 8px; padding: 12px 14px; margin-bottom: 12px; }
     .dots { display: flex; gap: 2px; margin: 6px 0; } .dots i { width: 9px; height: 9px; border-radius: 2px; }
-    .shot { position: relative; margin-top: 8px; max-width: 100%; } .shot img { width: 100%; border: 1px solid #e4e7ec; border-radius: 6px; }
+    .shot { position: relative; margin-top: 8px; width: 62%; break-inside: avoid; } .shot img { width: 100%; border: 1px solid #e4e7ec; border-radius: 6px; }
     .box { position: absolute; border: 3px solid #d92d20; border-radius: 4px; background: rgba(217,45,32,.08); }
     .box.below span { top: auto; bottom: -20px; }
     .box span { position: absolute; top: -20px; left: -3px; background: #d92d20; color: #fff; font-size: 10px; padding: 1px 6px; border-radius: 4px; white-space: nowrap; }
@@ -183,7 +200,7 @@ export async function pdfReport(lang: Lang): Promise<Buffer> {
         (b) => `<div class="bug"><b>#${b.id} ${esc(b.title)}</b> <span class="pill" style="background:${color[b.status]}">${t.st[b.status]}</span>
         <div class="muted">${t.severity}: ${t.sev[b.severity]} · ${t.firstSeen}: ${fmt(b.firstSeen, lang)} · ${t.lastSeen}: ${fmt(b.lastSeen, lang)}</div>
         <div class="dots">${b.timeline.slice(-40).map((p) => `<i style="background:${p.present ? (p.regression ? color.reopened : color.open) : color.fixed}"></i>`).join('')}</div>
-        ${b.description ? `<pre>${esc(b.description)}</pre>` : ''}${evidenceHtml(b)}</div>`,
+        ${bugText(b, lang)}${evidenceHtml(b)}</div>`,
       )
       .join('')}
   </body></html>`;

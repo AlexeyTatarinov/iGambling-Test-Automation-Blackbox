@@ -56,6 +56,13 @@ export const test = base.extend<TestOptions & Fixtures>({
 
 export { expect };
 
+/** Attaches a screenshot as a file: the JSON report keeps paths only, so a picture passed as a buffer never reaches the web UI. */
+export async function attachShot(name: string, png: Buffer): Promise<void> {
+  const file = test.info().outputPath(`${name.replace(/[^\w-]+/g, '-')}.png`);
+  fs.writeFileSync(file, png);
+  await test.info().attach(`${name}.png`, { path: file, contentType: 'image/png' });
+}
+
 /** Attaches findings as JSON so they show up in the HTML report. */
 export async function attachJson(name: string, data: unknown): Promise<void> {
   await test.info().attach(name, { body: JSON.stringify(data, null, 2), contentType: 'application/json' });

@@ -54,6 +54,9 @@ interface JsonSuite {
 
 const stripAnsi = (s: string) => s.replace(/\u001b\[[0-9;]*m/g, '');
 
+/** Drops the code excerpt and stack that Playwright adds below a message. */
+const cleanError = (m: string) => stripAnsi(m).replace(/\n\s*at [^\n]*:\d+[\s\S]*$/, '').replace(/\n+\s*>?\s*\d+ \|[\s\S]*$/, '').trim();
+
 function statusOf(s: string): TestResult['status'] {
   if (s === 'expected') return 'passed';
   if (s === 'unexpected') return 'failed';
@@ -74,7 +77,8 @@ export function readResults(runDir: string): { tests: TestResult[]; errors: stri
       const titles = [...here, spec.title];
       for (const t of spec.tests) {
         const last = t.results.at(-1);
-        const msg = last?.error?.message ?? last?.errors?.[0]?.message;
+        // A test may collect several soft failures: keep them all.
+        const msg = [...new Set((last?.errors?.length ? last.errors : [last?.error]).map((e) => cleanError(e?.message ?? '')).filter(Boolean))].join('\n\n');
         const key = testKey(spec.file, titles);
         tests.push({
           id: `${t.projectName}|${key}`,
@@ -86,7 +90,7 @@ export function readResults(runDir: string): { tests: TestResult[]; errors: stri
           status: statusOf(t.status),
           duration: t.results.reduce((a, r) => a + r.duration, 0),
           retries: Math.max(0, t.results.length - 1),
-          error: msg ? stripAnsi(msg).slice(0, 4000) : undefined,
+          error: msg ? stripAnsi(msg).slice(0, 12_000) : undefined,
           skipReason: t.annotations.find((a) => a.type === 'skip')?.description,
           attachments: t.results.flatMap((r) =>
             r.attachments

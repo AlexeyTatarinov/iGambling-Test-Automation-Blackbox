@@ -1,4 +1,5 @@
 /** JSON API client and the shapes the server returns. */
+import type { Explanation } from '../../lib/explain';
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
@@ -81,6 +82,8 @@ export interface TestResult {
   retries: number;
   error?: string;
   skipReason?: string;
+  /** Readable description of a failure. */
+  explain?: Explanation;
   attachments: Attachment[];
 }
 
@@ -137,6 +140,7 @@ export interface Evidence {
   project: string;
   runId: string;
   error?: string;
+  explain?: Explanation;
   attachments: Attachment[];
   annotations: Annotation[];
 }

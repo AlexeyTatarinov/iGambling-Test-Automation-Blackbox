@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { Navigate, NavLink, Route, Routes, useNavigate } from 'react-router-dom';
-import { api, ApiError, get, type Lang, type Status, type User } from './api';
+import { api, ApiError, get, type Lang, type Status, type User, type TestState } from './api';
+import { groupByCause } from './components/Failure';
 import { RunBadge, ago, dur, runDuration, useToast } from './components/ui';
 import { I18n, initialLang, LANG_NAMES, useT } from './i18n';
 import { BugPage } from './pages/BugPage';
@@ -183,8 +184,9 @@ export function LangSwitch({ lang, onChange, light }: { lang: Lang; onChange: (l
 }
 
 function TriageCount() {
-  const q = useQuery({ queryKey: ['tests-state'], queryFn: () => get<{ status: string; triage?: { verdict: string } }[]>('/tests/state'), refetchInterval: 60_000 });
-  const n = (q.data ?? []).filter((x) => x.status === 'failed' && !x.triage).length;
+  const q = useQuery({ queryKey: ['tests-state'], queryFn: () => get<TestState[]>('/tests/state'), refetchInterval: 60_000 });
+  // Causes, not checks: the same number the page shows.
+  const n = groupByCause((q.data ?? []).filter((x) => x.status === 'failed' && !x.triage)).length;
   return n ? <span className="nav-count">{n}</span> : null;
 }
 

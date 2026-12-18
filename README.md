@@ -41,6 +41,7 @@ The cashier is out of scope.
 
 ## Web app
 
+- **Readable failures.** Every failure says what is wrong, where, how to check it by hand and whether it looks like a site bug. Failures with one cause share one card, the text is ready to paste into a ticket, and the place is framed in red on the screenshot.
 - **Roles.** *Admin*: runs, triage, bugs, tests, sites, games, bonus rules, schedules, secrets, users, audit log. *Viewer*: read-only dashboard of confirmed bugs. Access is enforced on the server; viewers can open only screenshots that belong to confirmed bugs.
 - **Dashboard.** Bugs per day (open / found / fixed / reopened), a bug × check heatmap, latest checks.
 - **Reports.** PDF (rendered by Chromium, with marked screenshots) and Excel (bugs, checks, bug history matrix) in the reader's language.
@@ -84,7 +85,7 @@ On a server: `docker compose up -d --build`. One container, all data in `data/`,
 config/   config types and demo defaults
 lib/      network capture, money, wallet, promotions, bonus math, i18n, games;
           database, run queue, scheduler, bugs, reports, auth, alerts
-tests/    public / auth / setup / unit
+tests/    public / games / auth / setup / unit
 ui/       API server (Express); the built web app goes to ui/dist
 web/      React + TypeScript app (Vite, TanStack Query, ECharts)
 scripts/  manual login, headless scheduler, demo, README screenshots

@@ -2,21 +2,27 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, get, type Bug, type Run, type Severity, type TestResult, type TestState, type Triage, type Verdict } from '../api';
-import { BugBadge, Dots, ErrorBox, Field, firstLine, fmtTime, Loading, Modal, projectLabel, useToast, VerdictBadge } from '../components/ui';
+import { explanationText, FailureCard, groupByCause, type Explanation } from '../components/Failure';
+import { BugBadge, Dots, ErrorBox, Field, firstLine, fmtTime, Loading, Modal, useToast, VerdictBadge } from '../components/ui';
 import { useT } from '../i18n';
+
+type Group = { key: string; explain?: Explanation; tests: TestState[] };
 
 const VERDICTS: Verdict[] = ['site-bug', 'test-bug', 'environment', 'ignored'];
 
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Runs just these checks again. */
 export function useRerun() {
   const t = useT();
   const toast = useToast();
   const navigate = useNavigate();
-  return async (test: Pick<TestResult, 'project' | 'file' | 'line' | 'title'>) => {
+  return async (tests: Pick<TestResult, 'project' | 'title'>[]) => {
     try {
       const run = await api<Run>('POST', '/runs', {
-        projects: [test.project],
-        targets: [`${test.file}:${test.line}`],
-        label: `${t('rerun')}: ${test.title.slice(0, 60)}`,
+        projects: [...new Set(tests.map((x) => x.project))],
+        grep: [...new Set(tests.map((x) => escapeRegex(x.title)))].join('|'),
+        label: `${t('rerun')}: ${tests[0].title.slice(0, 60)}${tests.length > 1 ? ` +${tests.length - 1}` : ''}`,
       });
       navigate(`/runs/${run.id}`);
     } catch (e) {
@@ -28,7 +34,7 @@ export function useRerun() {
 export function TriagePage() {
   const t = useT();
   const [tab, setTab] = useState<'open' | 'done'>('open');
-  const [editing, setEditing] = useState<TestState | null>(null);
+  const [editing, setEditing] = useState<Group | null>(null);
   const rerun = useRerun();
   const q = useQuery({ queryKey: ['tests-state'], queryFn: () => get<TestState[]>('/tests/state') });
   const bugs = useQuery({ queryKey: ['bugs'], queryFn: () => get<Bug[]>('/bugs') });
@@ -36,9 +42,12 @@ export function TriagePage() {
   if (q.error) return <ErrorBox error={q.error} />;
 
   const failing = q.data!.filter((s) => s.status === 'failed').sort((a, b) => (a.failingSince ?? '').localeCompare(b.failingSince ?? ''));
-  const open = failing.filter((s) => !s.triage);
-  const done = failing.filter((s) => s.triage);
-  const list = tab === 'open' ? open : done;
+  // Likely site bugs first, proxy and network hiccups last.
+  const rank = { site: 0, check: 1, env: 2 };
+  const order = (g: Group) => rank[g.explain?.likely ?? 'check'];
+  const open = groupByCause(failing.filter((s) => !s.triage)).sort((a, b) => order(a) - order(b));
+  const done = groupByCause(failing.filter((s) => s.triage)).sort((a, b) => order(a) - order(b));
+  const groups = tab === 'open' ? open : done;
   const bugOf = (id?: number) => bugs.data?.find((b) => b.id === id);
 
   return (
@@ -60,72 +69,87 @@ export function TriagePage() {
         </button>
       </div>
       <div className="card">
-        {!list.length && <div className="empty">{t('noFailures')}</div>}
-        {list.map((s) => {
+        {!groups.length && <div className="empty">{t('noFailures')}</div>}
+        {groups.map((g) => {
+          const s = g.tests[0];
           const bug = bugOf(s.triage?.bugId);
           return (
-            <div key={s.id} className="fail-card">
-              <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap' }}>
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div className="row" style={{ gap: 8, marginBottom: 4, flexWrap: 'wrap' }}>
-                    <VerdictBadge verdict={s.triage?.verdict} />
-                    <span className="tag">{projectLabel(s.project)}</span>
-                    <Dots history={s.history} />
-                    <span className="faint small">{t('failingSince', { t: fmtTime(s.failingSince, t) })}</span>
-                  </div>
-                  <div className="fail-title">{s.title}</div>
-                  <div className="err small" style={{ marginTop: 6 }}>
-                    {firstLine(s.error)}
-                  </div>
-                  {bug && (
-                    <div className="small" style={{ marginTop: 6 }}>
-                      ⚑ <Link to={`/bugs/${bug.id}`}>#{bug.id} {bug.title}</Link> <BugBadge status={bug.status} />
-                    </div>
-                  )}
-                  {s.triage?.note && <div className="small" style={{ marginTop: 4 }}>💬 {s.triage.note}</div>}
-                </div>
-                <div className="row">
-                  <button className="btn sm primary" onClick={() => setEditing(s)}>
+            <FailureCard
+              key={g.key}
+              explain={g.explain}
+              tests={g.tests}
+              badges={
+                <>
+                  {s.triage && <VerdictBadge verdict={s.triage.verdict} />}
+                  <Dots history={s.history} />
+                  <span className="faint small">{t('failingSince', { t: fmtTime(s.failingSince, t) })}</span>
+                </>
+              }
+              actions={
+                <>
+                  <button className="btn sm primary" onClick={() => setEditing(g)}>
                     {t('verdict')}
                   </button>
-                  <button className="btn sm" onClick={() => rerun(s)}>
+                  <button className="btn sm" onClick={() => rerun(g.tests)}>
                     ↻ {t('rerun')}
                   </button>
                   <Link className="btn sm ghost" to={`/runs/${s.runId}`}>
                     {t('run')} →
                   </Link>
-                </div>
-              </div>
-            </div>
+                </>
+              }
+              extra={
+                <>
+                  {bug && (
+                    <div className="small" style={{ marginTop: 8 }}>
+                      ⚑ <Link to={`/bugs/${bug.id}`}>#{bug.id} {bug.title}</Link> <BugBadge status={bug.status} />
+                    </div>
+                  )}
+                  {s.triage?.note && <div className="small" style={{ marginTop: 4 }}>💬 {s.triage.note}</div>}
+                </>
+              }
+            />
           );
         })}
       </div>
-      {editing && <TriageDialog test={editing} onClose={() => setEditing(null)} />}
+      {editing && <TriageDialog tests={editing.tests} explain={editing.explain} triage={editing.tests[0].triage} onClose={() => setEditing(null)} />}
     </div>
   );
 }
 
-export function TriageDialog({ test, onClose }: { test: Pick<TestState, 'id' | 'title' | 'project' | 'error'> & { triage?: Triage }; onClose: () => void }) {
+/** One verdict for every check with the same cause. */
+export function TriageDialog({
+  tests,
+  explain,
+  triage: cur,
+  onClose,
+}: {
+  tests: Pick<TestResult, 'id' | 'title' | 'project' | 'error'>[];
+  explain?: Explanation;
+  triage?: Triage;
+  onClose: () => void;
+}) {
   const t = useT();
   const qc = useQueryClient();
   const toast = useToast();
   const bugs = useQuery({ queryKey: ['bugs'], queryFn: () => get<Bug[]>('/bugs') });
-  const cur = test.triage;
   const [verdict, setVerdict] = useState<Verdict | null>(cur?.verdict ?? null);
   const [note, setNote] = useState(cur?.note ?? '');
   const [link, setLink] = useState(cur?.link ?? '');
   const [bugId, setBugId] = useState<number | 'new'>(cur?.bugId ?? 'new');
-  const [title, setTitle] = useState(test.title);
+  const [title, setTitle] = useState(explain?.title[t.lang] ?? tests[0].title);
   const [severity, setSeverity] = useState<Severity>('medium');
 
   const save = async () => {
     try {
       let id = bugId === 'new' ? undefined : bugId;
       if (verdict === 'site-bug' && bugId === 'new') {
-        const bug = await api<Bug>('POST', '/bugs', { title, severity, description: firstLine(test.error), testIds: [] });
+        const bug = await api<Bug>('POST', '/bugs', { title, severity, description: explain ? explanationText(explain, t.lang) : firstLine(tests[0].error), testIds: [] });
         id = bug.id;
       }
-      await api('PUT', '/triage', { id: test.id, verdict, note, link, bugId: verdict === 'site-bug' ? id : undefined });
+      for (const x of tests) {
+        await api('PUT', '/triage', { id: x.id, verdict, note, link, bugId: verdict === 'site-bug' ? id : undefined });
+      }
       for (const k of ['tests-state', 'bugs', 'dashboard', 'run']) qc.invalidateQueries({ queryKey: [k] });
       toast.ok(t('saved'));
       onClose();
@@ -152,8 +176,8 @@ export function TriageDialog({ test, onClose }: { test: Pick<TestState, 'id' | '
     >
       <div className="stack">
         <div>
-          <div className="fail-title">{test.title}</div>
-          <div className="muted small">{projectLabel(test.project)}</div>
+          <div className="fail-title">{explain?.title[t.lang] ?? tests[0].title}</div>
+          <div className="muted small">{t('checksN', { n: tests.length })}</div>
         </div>
         <div className="seg">
           {VERDICTS.map((v) => (

@@ -1,4 +1,5 @@
 import { attachJson, expect, test } from '../../lib/fixtures';
+import { attachMarked } from '../../lib/highlight';
 import { bareCurrencyCodes, FIAT_CODES, parseMoney, thousandsStyle } from '../../lib/money';
 import { BALANCE_URL, walletInvariants, type WalletResponse } from '../../lib/wallet';
 
@@ -29,6 +30,7 @@ test('no amount is missing next to a currency (home page, logged in)', async ({ 
   await page.waitForTimeout(6000);
   const bare = await page.evaluate(bareCurrencyCodes, FIAT_CODES);
   await attachJson('bare-currency-codes.json', bare);
+  if (bare.length) await attachMarked(page, 'currency', bare.map((b) => b.code));
   expect(bare, 'currency shown without an amount').toEqual([]);
 });
 
@@ -48,6 +50,8 @@ test('money amounts use one format across the page', async ({ page, site }) => {
     if (style) (byStyle[style] ??= []).push(a);
   }
   await attachJson('amount-formats.json', byStyle);
+  const odd = byStyle.none ?? (Object.keys(byStyle).length > 1 ? Object.values(byStyle).flat() : []);
+  if (odd.length) await attachMarked(page, 'amounts', odd);
   expect.soft(byStyle.none ?? [], 'amounts of 5+ digits without a thousands separator').toEqual([]);
   expect(
     Object.keys(byStyle).length,

@@ -347,3 +347,16 @@ input:focus, select:focus, textarea:focus { outline: 2px solid #b2ccff; border-c
 }
 @media (max-width: 760px) { .bug-row > .badge[class*="sev-"] { display: none; } }
 .anno.below span { bottom: auto; top: 100%; margin: 4px 0 0; }
+
+/* readable failures */
+.ex { margin-top: 8px; max-width: 900px; }
+.ex-title { font-size: 15.5px; overflow-wrap: anywhere; }
+.ex h4 { font-size: 12px; font-weight: 600; color: var(--muted, #667085); margin: 12px 0 4px; }
+.ex-what { margin: 0; line-height: 1.5; }
+.ex-cols { display: grid; grid-template-columns: 3fr 2fr; gap: 0 28px; }
+.ex-list { margin: 0; padding-left: 18px; line-height: 1.6; overflow-wrap: anywhere; }
+.ex-note { margin-top: 12px; font-size: 13px; color: #475467; background: #f9fafb; border-radius: 8px; padding: 8px 12px; }
+.ex-tech { margin-top: 12px; font-size: 13px; }
+.ex-tech summary { cursor: pointer; color: #667085; }
+.linkish { border: 0; background: none; padding: 0; color: var(--accent, #155eef); cursor: pointer; font: inherit; }
+@media (max-width: 760px) { .ex-cols { grid-template-columns: 1fr; } }

@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, attachmentUrl, get, type Bug, type Evidence, type Severity, type Status } from '../api';
 import { Timeline } from '../components/charts';
+import { CopyButton, ExplanationView, groupByCause, vendorReport } from '../components/Failure';
 import { Shot } from '../components/Shot';
 import { BugBadge, ErrorBox, Field, fmtTime, Loading, projectLabel, SevBadge, useConfirm, useToast } from '../components/ui';
 import { useT } from '../i18n';
@@ -23,6 +24,7 @@ export function BugPage({ admin }: { admin: boolean }) {
   if (q.isLoading) return <Loading />;
   if (q.error) return <ErrorBox error={q.error} />;
   const { bug, evidence } = q.data!;
+  const causes = groupByCause(evidence.map((e) => ({ ...e, id: `${e.project}|${e.title}` }))).flatMap((g) => (g.explain ? [g.explain] : []));
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ['bug', id] });
     qc.invalidateQueries({ queryKey: ['dashboard'] });
@@ -116,6 +118,26 @@ export function BugPage({ admin }: { admin: boolean }) {
           </div>
         )}
       </div>
+
+      {causes.length > 0 && (
+        <div className="card">
+          <div className="card-head">
+            <h2>{t('exHowTo')}</h2>
+            <CopyButton
+              label={t('copyForPlatform')}
+              text={causes.map((c) => vendorReport(c, { seen: bug.lastSeen?.slice(0, 16).replace('T', ' ').concat(' UTC') })).join('\n\n---\n\n')}
+            />
+          </div>
+          <div className="card-body">
+            {causes.map((c) => (
+              <div key={c.cause} style={{ marginBottom: 12 }}>
+                {causes.length > 1 && <b>{c.title[t.lang]}</b>}
+                <ExplanationView e={c} />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="card">
         <div className="card-head">

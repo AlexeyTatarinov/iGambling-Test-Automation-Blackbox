@@ -8,7 +8,7 @@ interface Schedule {
   id: string;
   name: string;
   cron: string;
-  kinds: ('public' | 'auth' | 'unit')[];
+  kinds: ('public' | 'games' | 'auth' | 'unit')[];
   sites: string[];
   enabled: boolean;
 }
@@ -123,9 +123,9 @@ export function SettingsPage() {
                     <input className="mono" value={x.cron} onChange={(e) => setSchedule(x.id, { cron: e.target.value })} style={{ width: 130 }} />
                   </td>
                   <td className="nowrap">
-                    {(['public', 'auth', 'unit'] as const).map((k) => (
+                    {(['public', 'games', 'auth', 'unit'] as const).map((k) => (
                       <label key={k} className="check small" style={{ marginRight: 8 }}>
-                        <input type="checkbox" checked={x.kinds.includes(k)} onChange={() => setSchedule(x.id, { kinds: toggle(x.kinds, k) })} /> {k}
+                        <input type="checkbox" checked={x.kinds.includes(k)} onChange={() => setSchedule(x.id, { kinds: toggle(x.kinds, k) })} /> {t(`kind_${k}`)}
                       </label>
                     ))}
                   </td>

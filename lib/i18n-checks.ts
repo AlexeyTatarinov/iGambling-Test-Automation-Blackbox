@@ -9,6 +9,7 @@ import {
   type DictSet,
   type TextIssue,
 } from './i18n';
+import { attachMarked } from './highlight';
 import type { ApiRecorder } from './network';
 
 export const I18N_PAGES = ['', '/promo', '/casino/slots'];
@@ -33,7 +34,7 @@ async function readSegments(page: Page): Promise<string[]> {
     try {
       return await visibleTextSegments(page);
     } catch (e) {
-      if (attempt >= 3 || !/context was destroyed|navigation/i.test(String(e))) throw e;
+      if (attempt >= 3 || !/context was destroyed|navigation|not of type 'Node'/i.test(String(e))) throw e;
       await page.waitForLoadState('load');
       await page.waitForTimeout(2000);
     }
@@ -48,9 +49,9 @@ export async function checkVisibleText(page: Page, site: Site, lang: Lang, paths
     await page.waitForTimeout(4000);
     const segments = await readSegments(page);
     const allowed = (t: string) => site.textAllowlist.some((rx) => rx.test(t));
-    for (const issue of detectTextIssues(segments, lang)) {
-      if (!allowed(issue.text)) found.push({ ...issue, page: `/${lang}${p}` });
-    }
+    const here = detectTextIssues(segments, lang).filter((i) => !allowed(i.text));
+    found.push(...here.map((i) => ({ ...i, page: `/${lang}${p}` })));
+    if (here.length) await attachMarked(page, `${lang}${p.replace(/\W+/g, '-')}`, here.map((i) => i.text));
   }
   await attachJson(`text-issues-${lang}.json`, found);
   expect(found, `untranslated or broken text on /${lang} pages`).toEqual([]);
