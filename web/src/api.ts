@@ -48,7 +48,7 @@ export interface Summary {
 export interface Run {
   id: string;
   label: string;
-  trigger: 'manual' | 'schedule';
+  trigger: 'manual' | 'schedule' | 'github';
   scheduleId?: string;
   projects: string[];
   targets?: string[];

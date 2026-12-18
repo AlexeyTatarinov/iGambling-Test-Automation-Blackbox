@@ -23,7 +23,7 @@ export interface RunRequest {
   targets?: string[];
   grep?: string;
   label: string;
-  trigger: 'manual' | 'schedule';
+  trigger: 'manual' | 'schedule' | 'github';
   scheduleId?: string;
 }
 
@@ -265,7 +265,7 @@ class RunManager {
     } catch (e) {
       fs.appendFileSync(path.join(dir, 'log.txt'), `\nAlert not sent: ${(e as Error).message}\n`);
     }
-    this.prune();
+    pruneRuns();
     void this.next();
   }
 
@@ -274,7 +274,6 @@ class RunManager {
     const { tests, errors } = readResults(dir);
     meta.exitCode = exitCode;
     meta.finishedAt = new Date().toISOString();
-    meta.summary = summarize(tests);
     meta.errors.push(...errors);
     if (!tests.length && !stopped) {
       // Playwright stopped before running anything: the reason is at the end of the log.
@@ -282,33 +281,39 @@ class RunManager {
       if (tail) meta.errors.push(tail);
     }
     meta.hasHtml = fs.existsSync(path.join(dir, 'html', 'index.html'));
-    if (stopped) meta.status = 'stopped';
-    else if (!tests.length && exitCode !== 0) meta.status = 'error';
-    else meta.status = meta.summary.failed ? 'failed' : 'passed';
-
-    const db = getDb();
-    const insResult = db.prepare(`INSERT OR REPLACE INTO results
-      (run_id,test_id,project,site,kind,key,file,line,title,status,duration,retries,error,skip_reason)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
-    const insAtt = db.prepare('INSERT INTO attachments (run_id,test_id,name,content_type,path) VALUES (?,?,?,?,?)');
-    tx(() => {
-      saveMeta(meta);
-      for (const t of tests) {
-        const [site, kind] = t.project.includes(':') ? t.project.split(':') : [null, t.project];
-        insResult.run(meta.id, t.id, t.project, site, kind, t.key, t.file, t.line, t.title, t.status, t.duration, t.retries, t.error ?? null, t.skipReason ?? null);
-        for (const a of t.attachments) insAtt.run(meta.id, t.id, a.name, a.contentType, a.path);
-      }
-    });
+    storeRun(meta, tests, stopped);
   }
+}
 
-  /** Keeps the newest settings.keepRuns runs, with their files. */
-  private prune(): void {
-    const keep = loadSettings().keepRuns;
-    const old = getDb()
-      .prepare(`SELECT id FROM runs WHERE status NOT IN ('running','queued') ORDER BY created_at DESC LIMIT -1 OFFSET ?`)
-      .all(keep) as { id: string }[];
-    for (const r of old) deleteRun(r.id);
-  }
+/** Sets the outcome of a finished run and saves it with its per-test results. */
+export function storeRun(meta: RunMeta, tests: TestResult[], stopped: boolean): void {
+  meta.summary = summarize(tests);
+  if (stopped) meta.status = 'stopped';
+  else if (!tests.length && meta.exitCode !== 0) meta.status = 'error';
+  else meta.status = meta.summary.failed ? 'failed' : 'passed';
+
+  const db = getDb();
+  const insResult = db.prepare(`INSERT OR REPLACE INTO results
+    (run_id,test_id,project,site,kind,key,file,line,title,status,duration,retries,error,skip_reason)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  const insAtt = db.prepare('INSERT INTO attachments (run_id,test_id,name,content_type,path) VALUES (?,?,?,?,?)');
+  tx(() => {
+    saveMeta(meta);
+    for (const t of tests) {
+      const [site, kind] = t.project.includes(':') ? t.project.split(':') : [null, t.project];
+      insResult.run(meta.id, t.id, t.project, site, kind, t.key, t.file, t.line, t.title, t.status, t.duration, t.retries, t.error ?? null, t.skipReason ?? null);
+      for (const a of t.attachments) insAtt.run(meta.id, t.id, a.name, a.contentType, a.path);
+    }
+  });
+}
+
+/** Keeps the newest settings.keepRuns runs, with their files. */
+export function pruneRuns(): void {
+  const keep = loadSettings().keepRuns;
+  const old = getDb()
+    .prepare(`SELECT id FROM runs WHERE status NOT IN ('running','queued') ORDER BY created_at DESC LIMIT -1 OFFSET ?`)
+    .all(keep) as { id: string }[];
+  for (const r of old) deleteRun(r.id);
 }
 
 let manager: RunManager | undefined;

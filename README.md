@@ -72,6 +72,8 @@ Open http://127.0.0.1:8090. On first start an admin is created from `ADMIN_USER`
 
 On a server: `docker compose up -d --build`. One container, all data in `data/`, the UI listens on 127.0.0.1 until you put HTTPS in front. Schedules stay off until `SCHEDULER=on`. Step-by-step guide for the system administrator (in Russian): [docs/DEPLOY.ru.md](docs/DEPLOY.ru.md). CI builds the image and smoke-tests the running container on every push.
 
+Without a server: a private repository can run the checks on GitHub's machines, and the Runs page downloads the results: [docs/GITHUB-RUNS.ru.md](docs/GITHUB-RUNS.ru.md) (in Russian).
+
 ## Configuration
 
 - `config/*.json` — demo defaults committed to the repository.

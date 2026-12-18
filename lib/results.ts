@@ -64,12 +64,17 @@ function statusOf(s: string): TestResult['status'] {
   return 'skipped';
 }
 
-/** Reads <runDir>/results.json. Attachment paths become relative to runDir. */
-export function readResults(runDir: string): { tests: TestResult[]; errors: string[] } {
+/**
+ * Reads <runDir>/results.json. Attachment paths become relative to the run folder.
+ * `madeIn` is that folder as it was called where the run was made, if elsewhere.
+ */
+export function readResults(runDir: string, madeIn = runDir): { tests: TestResult[]; errors: string[] } {
   const file = path.join(runDir, 'results.json');
   if (!fs.existsSync(file)) return { tests: [], errors: ['Нет results.json: прогон не завершился'] };
   const report = JSON.parse(fs.readFileSync(file, 'utf8')) as { suites: JsonSuite[]; errors?: { message?: string }[] };
   const tests: TestResult[] = [];
+  // A run made on Linux has Linux paths, also when it is read on Windows.
+  const paths = madeIn.startsWith('/') ? path.posix : path;
 
   const walk = (suite: JsonSuite, describes: string[], isFile: boolean) => {
     const here = isFile ? [] : [...describes, suite.title];
@@ -98,7 +103,7 @@ export function readResults(runDir: string): { tests: TestResult[]; errors: stri
               .map((a) => ({
                 name: a.name,
                 contentType: a.contentType,
-                path: path.relative(runDir, a.path!).replace(/\\/g, '/'),
+                path: paths.relative(madeIn, a.path!).replace(/\\/g, '/'),
               })),
           ),
         });

@@ -1,12 +1,29 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { get, type Run } from '../api';
-import { dur, ErrorBox, fmtTime, Loading, projectLabel, RunBadge, runDuration } from '../components/ui';
+import { api, get, type Run } from '../api';
+import { dur, ErrorBox, fmtTime, Loading, projectLabel, RunBadge, runDuration, useToast } from '../components/ui';
 import { useT } from '../i18n';
 
 export function RunsPage({ onNew }: { onNew: () => void }) {
   const t = useT();
   const navigate = useNavigate();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [fetching, setFetching] = useState(false);
+  const fetchGithub = async () => {
+    setFetching(true);
+    try {
+      const r = await api<{ imported: string[]; running: number }>('POST', '/runs/github');
+      const done = r.imported.length ? `${t('githubImported')}: ${r.imported.length}` : t('githubNothing');
+      toast.ok(r.running ? `${done}. ${t('githubRunning')}: ${r.running}` : done);
+      if (r.imported.length) void qc.invalidateQueries();
+    } catch (e) {
+      toast.fail(e);
+    } finally {
+      setFetching(false);
+    }
+  };
   const q = useQuery({
     queryKey: ['runs'],
     queryFn: () => get<Run[]>('/runs?limit=200'),
@@ -19,9 +36,14 @@ export function RunsPage({ onNew }: { onNew: () => void }) {
     <div className="stack">
       <div className="page-head">
         <h1>{t('runs')}</h1>
-        <button className="btn primary" onClick={onNew}>
-          ▶ {t('newRun')}
-        </button>
+        <div className="row" style={{ flexWrap: 'wrap' }}>
+          <button className="btn" onClick={fetchGithub} disabled={fetching}>
+            ⤓ {t(fetching ? 'githubFetching' : 'githubFetch')}
+          </button>
+          <button className="btn primary" onClick={onNew}>
+            ▶ {t('newRun')}
+          </button>
+        </div>
       </div>
       <div className="card" style={{ overflowX: 'auto' }}>
         {!runs.length ? (

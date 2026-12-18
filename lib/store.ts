@@ -180,6 +180,9 @@ export function editableEnvKeys(siteIds: string[]): { key: string; group: string
     { key: 'TELEGRAM_BOT_TOKEN', group: 'telegram', secret: true },
     { key: 'TELEGRAM_CHAT_ID', group: 'telegram', secret: false },
     { key: 'REPORT_URL', group: 'telegram', secret: false },
+    // Runs made on GitHub's servers (lib/github-runs.ts).
+    { key: 'GITHUB_RUNS_REPO', group: 'github', secret: false },
+    { key: 'GITHUB_RUNS_TOKEN', group: 'github', secret: true },
     // Bug trackers: only stored for now, the integrations are stubs (lib/integrations.ts).
     { key: 'CLICKUP_TOKEN', group: 'integrations', secret: true },
     { key: 'CLICKUP_LIST_ID', group: 'integrations', secret: false },

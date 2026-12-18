@@ -49,6 +49,7 @@ import {
 } from '../lib/bugs';
 import { getCatalog, invalidateCatalog } from '../lib/catalog';
 import { getDb } from '../lib/db';
+import { fetchGithubRuns } from '../lib/github-runs';
 import { trackerStatus, TRACKERS } from '../lib/integrations';
 import { sendTelegram } from '../lib/notify';
 import { excelReport, pdfReport } from '../lib/reports';
@@ -297,6 +298,16 @@ api.post(
     const run = runs().enqueue({ projects, targets, grep: b.grep?.trim() || undefined, label: b.label?.trim() || 'Manual run', trigger: 'manual' });
     audit(req.user!.username, 'run.start', { id: run.id, projects });
     return run;
+  }),
+);
+
+/** Downloads finished runs from the private GitHub repository. */
+api.post(
+  '/runs/github',
+  wrap(async (req) => {
+    const out = await fetchGithubRuns();
+    if (out.imported.length) audit(req.user!.username, 'run.import', { ids: out.imported });
+    return out;
   }),
 );
 

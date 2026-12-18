@@ -17,7 +17,7 @@ const MIGRATIONS: string[] = [
   CREATE TABLE runs (
     id TEXT PRIMARY KEY,
     label TEXT NOT NULL,
-    trigger TEXT NOT NULL,              -- manual | schedule
+    trigger TEXT NOT NULL,              -- manual | schedule | github
     schedule_id TEXT,
     projects TEXT NOT NULL,             -- JSON array
     targets TEXT NOT NULL DEFAULT '[]', -- JSON array
