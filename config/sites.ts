@@ -89,7 +89,8 @@ export function envPrefix(site: Site): string {
 }
 
 export function authFile(site: Site): string {
-  return path.join(__dirname, '..', '.auth', `${site.id}.json`);
+  const dir = process.env.AUTH_DIR ? path.resolve(process.env.AUTH_DIR) : path.join(__dirname, '..', '.auth');
+  return path.join(dir, `${site.id}.json`);
 }
 
 /** Playwright proxy settings from e.g. PROXY_CO=http://user:pass@host:port. */

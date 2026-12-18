@@ -77,7 +77,12 @@ ensureAdmin();
 
 const app = express();
 app.disable('x-powered-by');
-app.set('trust proxy', 'loopback');
+// Whose X-Forwarded-For to believe. In Docker the reverse proxy on the host is seen as a private address.
+app.set('trust proxy', process.env.TRUST_PROXY || 'loopback');
+app.get('/api/health', (_req, res) => {
+  getDb().prepare('SELECT 1').get();
+  res.json({ ok: true });
+});
 app.use(express.json({ limit: '4mb' }));
 app.use((_req, res, next) => {
   res.set({ 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin', 'X-Frame-Options': 'SAMEORIGIN' });

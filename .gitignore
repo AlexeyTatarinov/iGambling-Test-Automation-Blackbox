@@ -12,3 +12,4 @@ data/
 *.db-*
 ui/dist/
 demo-data/
+handover/

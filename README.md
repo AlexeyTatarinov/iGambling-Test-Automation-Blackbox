@@ -69,13 +69,13 @@ npm run ui
 
 Open http://127.0.0.1:8090. On first start an admin is created from `ADMIN_USER` / `ADMIN_PASSWORD`, or with a random password written to `data/initial-admin-password.txt`. For development: `npm run dev:web` (Vite on :5173, proxied to the API). Command line: `npm run test:unit`, `npx playwright test --project=demo-casino-co:public`.
 
-On a VPS: `docker compose up -d --build`; the UI listens on 127.0.0.1 only — put it behind HTTPS (and set `SECURE_COOKIES=1`) or an SSH tunnel.
+On a server: `docker compose up -d --build`. One container, all data in `data/`, the UI listens on 127.0.0.1 until you put HTTPS in front. Schedules stay off until `SCHEDULER=on`. Step-by-step guide for the system administrator (in Russian): [docs/DEPLOY.ru.md](docs/DEPLOY.ru.md). CI builds the image and smoke-tests the running container on every push.
 
 ## Configuration
 
 - `config/*.json` — demo defaults committed to the repository.
 - `data/config/*.json` — the working copy edited from the UI (created from the defaults on first start, every change versioned).
-- `.env` — proxies per GEO, test accounts, Telegram, tracker keys (not in git).
+- `.env` — proxies per GEO, test accounts, Telegram, tracker keys (not in git). In Docker this is `data/bot.env`, set from the UI.
 - `data/qa.db` — SQLite (Node's built-in `node:sqlite`): runs, results, attachments, triage, bugs, annotations, users, audit.
 
 ## Structure

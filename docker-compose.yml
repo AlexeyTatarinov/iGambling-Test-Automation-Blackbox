@@ -1,19 +1,30 @@
+# Deployment guide: docs/DEPLOY.ru.md
+# Server options come from a .env file next to this one (all optional, see .env.docker.example).
+# Proxies, test accounts and Telegram are set in the web UI and stored in data/bot.env.
 services:
   qa:
     build: .
-    env_file: .env
-    environment:
-      HOST: 0.0.0.0          # inside the container; the port below is published only on 127.0.0.1
-      PORT: "8090"
+    image: igambling-qa
     restart: unless-stopped
-    ipc: host                # Chromium needs shared memory
     init: true
+    shm_size: 1gb            # Chromium needs shared memory
+    mem_limit: ${MEM_LIMIT:-4g}
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      ADMIN_USER: ${ADMIN_USER:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      SECURE_COOKIES: ${SECURE_COOKIES:-}
+      SCHEDULER: ${SCHEDULER:-off}         # "on" once the proxies are set and a manual run is fine
+      TZ: ${TZ:-UTC}
+      TRUST_PROXY: loopback,uniquelocal   # the reverse proxy on the host
     ports:
-      # Web UI on the VPS itself. Reach it through an SSH tunnel or a reverse proxy with HTTPS
-      # (then set SECURE_COOKIES=1): reports contain screenshots of the test account.
-      - "127.0.0.1:8090:8090"
+      # Only this machine by default. Publish it through a reverse proxy with HTTPS.
+      - "${BIND:-127.0.0.1}:${PORT:-8090}:8090"
     volumes:
-      - ./.env:/app/.env       # proxies, accounts, Telegram: edited from the UI
-      - ./config:/app/config   # sites, games, bonuses, checks, schedule: edited from the UI
-      - ./data:/app/data       # database, runs (reports, screenshots), config history
-      - ./.auth:/app/.auth     # saved logins of the test accounts
+      - ./data:/app/data
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"

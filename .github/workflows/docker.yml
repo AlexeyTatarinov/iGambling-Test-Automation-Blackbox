@@ -1,0 +1,38 @@
+name: Docker image
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      ADMIN_PASSWORD: ci-only-password
+    steps:
+      - uses: actions/checkout@v4
+      - name: Put decoys where local data lives
+        run: |
+          mkdir -p data && echo decoy > data/decoy.txt && echo "DECOY=1" > .env
+      - run: docker compose build
+      - name: The image contains no local data or secrets
+        run: |
+          docker run --rm --entrypoint sh igambling-qa -c 'ls -A /app/data; test -z "$(ls -A /app/data)" && test ! -e /app/.env && test ! -e /app/.git'
+      - name: Type check inside the image
+        run: docker run --rm igambling-qa npm run typecheck
+      - name: Start and wait until healthy
+        run: docker compose up -d --wait --wait-timeout 120
+      - name: Smoke test
+        run: bash scripts/smoke.sh
+      - name: Data survives a new container
+        run: |
+          docker compose down
+          docker compose up -d --wait --wait-timeout 120
+          bash scripts/smoke.sh --after-restart
+      - if: failure()
+        run: docker compose ps -a; docker compose logs --tail 200

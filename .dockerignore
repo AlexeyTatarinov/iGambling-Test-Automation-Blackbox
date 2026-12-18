@@ -1,6 +1,19 @@
-node_modules
+# Never in the image: secrets, the database, run artifacts, the working config
 .env
+.env.*
 .auth
+data
+demo-data
+handover
+*.db
+*.db-*
+
+.git
+.github
+.claude
+docs
+node_modules
+ui/dist
 state
 reports
 test-results
