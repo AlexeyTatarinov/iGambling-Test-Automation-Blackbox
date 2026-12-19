@@ -53,3 +53,16 @@ test('explain: an unknown failure still gets a readable card', () => {
   expect(e.likely).toBe('check');
   expect(e.actual.en).toBe('Error: boom');
 });
+
+test('explain: a missing page hidden behind a redirect, and wrong hreflang tags', () => {
+  const list = (...x: string[]) => ['Error: x', '', '- Array []', '+ Array [', ...x.map((v) => `+   ${JSON.stringify(v)},`), '+ ]'].join('\n');
+  const page = run('key pages /es/* answer 200', list('/es/promo → /es/ (home page)'));
+  expect(page.title.en).toBe('The home page opens instead of /es/promo');
+  expect(page.where).toEqual(['https://demo.example/es/promo']);
+  const mixed = run('key pages /es/* answer 200', list('500 /es/login', '/es/promo → /es/ (home page)'));
+  expect(mixed.title.en).toContain('/es/login');
+  expect(mixed.found).toHaveLength(2);
+  const tags = run('hreflang alternates are declared', list('en: no tag'));
+  expect(tags.found).toEqual(['en: no tag']);
+  expect(run('hreflang alternates are declared', 'Error: the page has no hreflang tags').cause).toBe('hreflang');
+});

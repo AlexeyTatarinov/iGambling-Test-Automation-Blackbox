@@ -174,6 +174,33 @@ export function explain(input: ExplainInput, site?: ExplainSite): Explanation {
   }
 
   if (/^hreflang/.test(title)) {
+    const wrong = diffStrings(error);
+    if (wrong.length) {
+      return {
+        cause: `hreflang:${wrong.slice().sort().join('|')}`,
+        likely: 'site',
+        title: l(
+          'Ссылки на языковые версии для поисковиков ошибочны (hreflang)',
+          'Посилання на мовні версії для пошуковиків помилкові (hreflang)',
+          'Language version links for search engines are wrong (hreflang)',
+        ),
+        what: l(
+          'Теги hreflang есть, но часть из них не работает: языка не хватает или ссылка ведёт не туда. Поисковик может показать игроку страницу на чужом языке. На тех, кто уже на сайте, не влияет.',
+          'Теги hreflang є, але частина з них не працює: мови бракує або посилання веде не туди. Пошуковик може показати гравцеві сторінку чужою мовою. На тих, хто вже на сайті, не впливає.',
+          'The hreflang tags exist, but some do not work: a language is missing or a link leads to the wrong place. Search engines may show players a page in the wrong language. Players already on the site are not affected.',
+        ),
+        expected: l('У каждого языка свой тег, и он открывает страницу на этом языке', 'У кожної мови свій тег, і він відкриває сторінку цією мовою', 'Every language has its own tag, and it opens the page in that language'),
+        actual: l(wrong.join('; '), wrong.join('; '), wrong.join('; ')),
+        steps: [
+          open(home, geo),
+          l('Нажмите Ctrl+U (исходный код страницы)', 'Натисніть Ctrl+U (код сторінки)', 'Press Ctrl+U (page source)'),
+          l('Найдите слово hreflang и откройте адреса из этих тегов', 'Знайдіть слово hreflang і відкрийте адреси з цих тегів', 'Search for "hreflang" and open the addresses from these tags'),
+        ],
+        where: [home],
+        found: wrong,
+        screenshot: NOT_VISIBLE,
+      };
+    }
     return {
       cause: 'hreflang',
       likely: 'site',
@@ -583,7 +610,29 @@ function pageProblems(items: Record<string, string>[], pageUrl: string, entry: L
   };
 }
 
+/** Pages that answer 200 only because the site sends the visitor to the home page. */
+function missingPages(bad: string[], base: string, geo?: string): Explanation {
+  const paths = bad.map((b) => b.split(' → ')[0]);
+  const where = paths.map((p) => `${base}${p}`);
+  return {
+    cause: `missing:${uniq(paths.map((p) => p.replace(/^\/\w{2}(?=\/)/, ''))).sort().join('|')}`,
+    likely: 'site',
+    title: l(`Вместо страницы открывается главная: ${paths[0]}`, `Замість сторінки відкривається головна: ${paths[0]}`, `The home page opens instead of ${paths[0]}`),
+    what: l(
+      'Похоже, страницы больше нет: сайт молча перекидывает на главную. Игрок не попадает туда, куда шёл.',
+      'Схоже, сторінки більше немає: сайт мовчки перекидає на головну. Гравець не потрапляє туди, куди йшов.',
+      'The page seems to be gone: the site silently redirects to the home page. Players do not get where they were going.',
+    ),
+    expected: l('Открывается сама страница', 'Відкривається сама сторінка', 'The page itself opens'),
+    actual: l('Открывается главная', 'Відкривається головна', 'The home page opens'),
+    steps: where.slice(0, 3).map((u) => open(u, geo)),
+    where,
+    found: bad,
+  };
+}
+
 function badStatus(bad: string[], base: string, geo?: string): Explanation {
+  if (bad.length && bad.every((b) => b.endsWith('(home page)'))) return missingPages(bad, base, geo);
   const pages = bad.map((b) => /^(\d{3}) (.+)$/.exec(b)).filter((x): x is RegExpExecArray => !!x);
   const where = pages.map((p) => `${base}${p[2]}`);
   const blocked = pages.length > 0 && pages.every((p) => p[1] === '403' || p[1] === '429');
