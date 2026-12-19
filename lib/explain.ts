@@ -666,6 +666,21 @@ function gameFailure(error: string, demo: boolean, provider: string, slug: strin
       l('Подождите до минуты и попробуйте сделать спин', 'Почекайте до хвилини й спробуйте зробити спін', 'Wait up to a minute and try to spin'),
     ],
   };
+  if (/the game froze the page/.test(error)) {
+    return {
+      ...base,
+      cause: `game:${slug}:frozen`,
+      likely: 'env',
+      title: l(`Игра подвесила страницу: ${name}`, `Гра підвісила сторінку: ${name}`, `The game froze the page: ${name}`),
+      what: l(
+        'После запуска игры страница перестала отвечать боту. Причиной может быть сама игра, медленный прокси или слабый сервер бота. Откройте игру вручную на обычном телефоне: если страница зависает и там, это баг.',
+        'Після запуску гри сторінка перестала відповідати боту. Причиною може бути сама гра, повільний проксі або слабкий сервер бота. Відкрийте гру вручну на звичайному телефоні: якщо сторінка зависає й там, це баг.',
+        'After the game started, the page stopped answering the bot. The game itself, a slow proxy or a weak bot server may be the reason. Open the game by hand on an ordinary phone: if the page hangs there too, it is a bug.',
+      ),
+      expected: l('Страница отвечает, пока идёт игра', 'Сторінка відповідає, поки триває гра', 'The page responds while the game runs'),
+      actual: l('Страница не отвечает', 'Сторінка не відповідає', 'The page does not respond'),
+    };
+  }
   if (/says the game is unavailable/.test(error)) {
     return {
       ...base,

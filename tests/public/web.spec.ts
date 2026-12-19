@@ -3,7 +3,7 @@ import { ALL_LANGS } from '../../config/sites';
 import { attachJson, attachShot, expect, test } from '../../lib/fixtures';
 import { attachMarked, skipMedia } from '../../lib/highlight';
 import { gotoSettled } from '../../lib/i18n-checks';
-import { bareCurrencyCodes, FIAT_CODES } from '../../lib/money';
+import { codesWithoutAmount } from '../../lib/money';
 import { endedOnHome, hreflangProblems, langOfUrl } from '../../lib/page-checks';
 
 for (const lang of ALL_LANGS) {
@@ -36,7 +36,7 @@ for (const lang of ALL_LANGS) {
 test('no amount is missing next to a currency (home page)', async ({ page, site }) => {
   await gotoSettled(page, `/${site.defaultLanguage}`);
   await page.waitForTimeout(6000);
-  const bare = await page.evaluate(bareCurrencyCodes, FIAT_CODES);
+  const bare = await codesWithoutAmount(page);
   await attachJson('bare-currency-codes.json', bare);
   if (bare.length) await attachMarked(page, 'currency', bare.map((b) => b.code));
   expect(bare, 'currency shown without an amount').toEqual([]);

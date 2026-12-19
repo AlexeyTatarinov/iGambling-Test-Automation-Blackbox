@@ -7,7 +7,7 @@ test.use({ trace: 'off' });
 
 for (const game of GAMES.filter((g) => g.demo)) {
   test(`demo: ${game.provider} – ${game.slug}`, async ({ page, site }) => {
-    test.setTimeout(420_000);
+    test.setTimeout(300_000);
     test.skip(site.disabledGames?.includes(game.slug) ?? false, `${game.slug} is disabled on ${site.id}`);
     await openGamePage(page, site.defaultLanguage, game);
     const frame = await launchGame(page, DEMO_BUTTON);

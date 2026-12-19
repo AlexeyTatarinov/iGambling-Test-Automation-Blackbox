@@ -38,6 +38,8 @@ test('a run made on Linux keeps its attachments after the move', ({}, info) => {
 
 test('only run artifacts are imported', () => {
   expect(runIdFromArtifact('qa-run-123456-1')).toBe('gh-123456-1');
+  expect(runIdFromArtifact('qa-run-123456-1-co-games')).toBe('gh-123456-1-co-games');
+  expect(runIdFromArtifact('qa-run-123456-1-')).toBeUndefined();
   expect(runIdFromArtifact('qa-run-../../x')).toBeUndefined();
   expect(runIdFromArtifact('something-else')).toBeUndefined();
 });

@@ -1,6 +1,6 @@
 import { attachJson, expect, test } from '../../lib/fixtures';
 import { attachMarked } from '../../lib/highlight';
-import { bareCurrencyCodes, FIAT_CODES, parseMoney, thousandsStyle } from '../../lib/money';
+import { codesWithoutAmount, FIAT_CODES, parseMoney, thousandsStyle } from '../../lib/money';
 import { BALANCE_URL, walletInvariants, type WalletResponse } from '../../lib/wallet';
 
 test('header balance equals the wallet API', async ({ page, site, recorder }) => {
@@ -28,7 +28,7 @@ test('header balance equals the wallet API', async ({ page, site, recorder }) =>
 test('no amount is missing next to a currency (home page, logged in)', async ({ page, site }) => {
   await page.goto(`/${site.defaultLanguage}`);
   await page.waitForTimeout(6000);
-  const bare = await page.evaluate(bareCurrencyCodes, FIAT_CODES);
+  const bare = await codesWithoutAmount(page);
   await attachJson('bare-currency-codes.json', bare);
   if (bare.length) await attachMarked(page, 'currency', bare.map((b) => b.code));
   expect(bare, 'currency shown without an amount').toEqual([]);

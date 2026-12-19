@@ -1,6 +1,7 @@
 /**
  * Runs made on GitHub's servers by a private repository (scripts/ci-run.ts).
- * Each leaves an artifact "qa-run-<run id>-<attempt>"; this module downloads the
+ * Each leaves an artifact "qa-run-<run id>-<attempt>", or several when it is split
+ * into parts ("…-<part>", each one a run of its own); this module downloads the
  * new ones and adds them to the database, so they look like any local run.
  */
 import fs from 'node:fs';
@@ -34,7 +35,7 @@ interface Artifact {
 const MAX_UNPACKED = 5 * 1024 ** 3;
 
 export function runIdFromArtifact(name: string): string | undefined {
-  const m = /^qa-run-(\d+-\d+)$/.exec(name);
+  const m = /^qa-run-(\d+-\d+(?:-[a-z0-9]+)*)$/.exec(name);
   return m ? `gh-${m[1]}` : undefined;
 }
 

@@ -46,7 +46,7 @@ export async function launchGame(page: Page, button: RegExp): Promise<Locator> {
   const launch = page.getByRole('button', { name: button }).first();
   const frame = page.locator(GAME_FRAME).first();
   let presses = 0;
-  for (; presses < 4 && !(await frame.isVisible()); ) {
+  for (; presses < 4 && !(await answered(frame.isVisible())); ) {
     presses++;
     await launch.click();
     await frame.waitFor({ state: 'visible', timeout: 30_000 }).catch(() => {});
@@ -64,10 +64,24 @@ export async function gameFrame(page: Page): Promise<Locator> {
   return frame;
 }
 
+/** A hung game blocks the page, and some Playwright calls then wait until the test itself times out. */
+export async function answered<T>(action: Promise<T>, ms = 45_000): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`the game froze the page: no answer for ${ms / 1000} s`)), ms);
+  });
+  try {
+    return await Promise.race([action, late]);
+  } finally {
+    clearTimeout(timer);
+    action.catch(() => {}); // it may still fail after the test has moved on
+  }
+}
+
 async function clickAt(page: Page, frame: Locator, [fx, fy]: [number, number]): Promise<void> {
-  const box = await frame.boundingBox();
+  const box = await answered(frame.boundingBox());
   if (!box) throw new Error('game iframe has no size');
-  await page.mouse.click(box.x + box.width * fx, box.y + box.height * fy);
+  await answered(page.mouse.click(box.x + box.width * fx, box.y + box.height * fy));
 }
 
 const LOGIN_DIALOG = /se requiere autorizaci[oó]n|autoriza[cç][aã]o necess[aá]ria|authori[sz]ation (is )?required/i;
@@ -75,7 +89,7 @@ const LOGIN_DIALOG = /se requiere autorizaci[oó]n|autoriza[cç][aã]o necess[a�
 /** The site may cover a running demo with a "log in to continue" window: say so instead of "the game is stuck". */
 async function assertNoLoginDialog(page: Page): Promise<void> {
   const dialog = page.getByText(LOGIN_DIALOG).first();
-  if (!(await dialog.isVisible())) return;
+  if (!(await answered(dialog.isVisible()))) return;
   await attachShot('login-window', await page.screenshot({ animations: 'allow' }));
   throw new Error('the site asks to log in to play the game');
 }
@@ -85,7 +99,7 @@ async function shot(page: Page, frame: Locator): Promise<Buffer> {
   await assertNoLoginDialog(page);
   const box = await frame.boundingBox({ timeout: 5000 }).catch(() => null);
   if (!box) throw new Error('the game closed by itself after it had opened');
-  return page.screenshot({ clip: box, animations: 'allow' });
+  return answered(page.screenshot({ clip: box, animations: 'allow' }));
 }
 
 /**

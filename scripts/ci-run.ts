@@ -6,11 +6,14 @@
  *
  * KINDS  public | games | auth | unit, comma separated
  * SITES  site ids; empty = all enabled sites
+ * LABEL  name of the run in the web UI, optional
+ * GAMES_ONLY, GAMES_SKIP  game slugs, see config/games.ts
  * Writes RUN_DIR with the same files as a local run, plus run.json for the import
  * (lib/github-runs.ts). Found bugs are not an error: it fails only when nothing ran.
  */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { proxyFor, selectedSites } from '../config/sites';
 import type { RemoteRun } from '../lib/github-runs';
@@ -67,14 +70,20 @@ async function main() {
       process.stdout.write(chunk);
     });
   }
+  // A server that runs out of memory is stopped without a word: leave a trace of it.
+  const memory = setInterval(() => {
+    const gb = (n: number) => (n / 1024 ** 3).toFixed(1);
+    console.log(`memory: ${gb(os.totalmem() - os.freemem())} of ${gb(os.totalmem())} GB used, load ${os.loadavg()[0].toFixed(1)}`);
+  }, 15_000);
   const exitCode = await new Promise<number | null>((resolve) => {
     child.on('error', () => resolve(-1));
     child.on('close', resolve);
   });
+  clearInterval(memory);
   await new Promise<void>((resolve) => log.end(resolve));
 
   const run: RemoteRun = {
-    label: `GitHub: ${kinds.join(', ')}`,
+    label: `GitHub: ${process.env.LABEL?.trim() || kinds.join(', ')}`,
     projects,
     startedAt,
     finishedAt: new Date().toISOString(),

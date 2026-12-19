@@ -25,6 +25,7 @@ test('explain: timeouts are not blamed on the site', () => {
     expect(run('hreflang alternates are declared', e).likely, e).toBe('env');
   }
   expect(run('demo: TaDa – tada-x', 'Error: game iframe did not appear').likely).toBe('env');
+  expect(run('demo: TaDa – tada-x', 'Error: the game froze the page: no answer for 45 s')).toMatchObject({ cause: 'game:tada-x:frozen', likely: 'env' });
 });
 
 test('explain: a login window over demo games is one cause', () => {

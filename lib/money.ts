@@ -1,3 +1,5 @@
+import type { Page } from '@playwright/test';
+
 /** Digits after the decimal point that a currency is expected to show/round to. */
 export const CURRENCY_DECIMALS: Record<string, number> = {
   COP: 0,
@@ -73,15 +75,31 @@ export function thousandsStyle(text: string): ThousandsStyle | null {
  * Runs in the page: elements that show a bare currency code with no amount next
  * to it (e.g. "ID 66••••••9 COP" in the top wins block). Masked player IDs are ignored.
  */
-export function bareCurrencyCodes(codes: string[]): { code: string; context: string }[] {
+export function bareCurrencyCodes({ codes, scrollTo }: { codes: string[]; scrollTo?: number }): { code: string; context: string }[] {
   const exact = new RegExp(`^(${codes.join('|')})$`);
-  return [...document.querySelectorAll('body *')]
+  const bare = [...document.querySelectorAll('body *')]
     .filter((e) => e.children.length === 0 && exact.test((e.textContent ?? '').trim()))
     .map((e) => ({
+      e,
       code: (e.textContent ?? '').trim(),
       context: ((e.parentElement as HTMLElement | null)?.innerText ?? '').replace(/\s+/g, ' ').trim(),
     }))
     .filter(({ code, context }) => !/\d/.test(context.replace(code, '').replace(/ID\s*\S*[•*]+\S*/gi, '')));
+  if (scrollTo !== undefined && bare.length) bare[scrollTo % bare.length].e.scrollIntoView({ block: 'center', behavior: 'instant' });
+  return bare.map(({ code, context }) => ({ code, context }));
+}
+
+/**
+ * Codes that stay without an amount. The site fills amounts in only when their
+ * block comes into view, so scroll to each one and give it time before reporting.
+ */
+export async function codesWithoutAmount(page: Page, waitMs = 20_000): Promise<{ code: string; context: string }[]> {
+  const end = Date.now() + waitMs;
+  for (let i = 0; ; i++) {
+    const bare = await page.evaluate(bareCurrencyCodes, { codes: FIAT_CODES, scrollTo: i });
+    if (!bare.length || Date.now() >= end) return bare;
+    await page.waitForTimeout(1500);
+  }
 }
 
 /** Rounds down to the currency's precision: platforms normally never round a bonus up. */

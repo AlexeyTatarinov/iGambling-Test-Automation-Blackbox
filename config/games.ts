@@ -26,6 +26,12 @@ export interface GameCheck {
 
 export const GAMES_FILE = configFile('games.json');
 
-export const GAMES: GameCheck[] = (JSON.parse(fs.readFileSync(GAMES_FILE, 'utf8')) as GameCheck[]).filter(
-  (g) => g.enabled !== false,
-);
+/** GAMES_ONLY / GAMES_SKIP: slugs, comma separated. They split one check of all games into several runs. */
+export function selectGames(all: GameCheck[], only = process.env.GAMES_ONLY, skip = process.env.GAMES_SKIP): GameCheck[] {
+  const list = (v?: string) => (v ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  const wanted = list(only);
+  const unwanted = list(skip);
+  return all.filter((g) => g.enabled !== false && (!wanted.length || wanted.includes(g.slug)) && !unwanted.includes(g.slug));
+}
+
+export const GAMES: GameCheck[] = selectGames(JSON.parse(fs.readFileSync(GAMES_FILE, 'utf8')) as GameCheck[]);
