@@ -67,6 +67,24 @@ test('a wrong card text is a text bug, not a bonus bug', async ({ browser }) => 
   expect(r.verdict).toBe('text-bug');
 });
 
+test('finds the bonus by the CRM node ID among cards with the same name', async ({ browser }) => {
+  const bonuses = [mockBonus({ id: 'old', nodeId: '100', spins: 3 }), mockBonus({ id: 'new', nodeId: '200' })];
+  const r = await check(browser, { ...REQ, name: '', nodeId: '200' }, { bonuses });
+  expect(r).toMatchObject({ verdict: 'passed', instanceId: 'new' });
+  // The site does not pass the ID on: say so instead of "has not come".
+  const noId = await check(browser, { ...REQ, name: '', nodeId: '200' }, {});
+  expect(noId.reason).toContain('добавьте в заявку название');
+});
+
+test('reads the multiplier from the card after the free spins', async ({ browser }) => {
+  const good = await check(browser, REQ, { bonuses: [mockBonus({ lateWager: 30 })] });
+  expect(good.verdict).toBe('passed');
+  expect(good.findings.filter((f) => f.level !== 'ok')).toEqual([]);
+  const wrong = await check(browser, REQ, { bonuses: [mockBonus({ lateWager: 40 })] });
+  expect(wrong.verdict).toBe('text-bug');
+  expect(wrong.findings.map((f) => f.text).join()).toContain('вейджер x40, а в заявке x30');
+});
+
 test('a bonus without wagering closes itself: the clean-up does not fail', async ({ browser }) => {
   const r = await check(browser, { ...REQ, wager: 0, winningsTo: 'real', maxWin: 3000 }, { real: 700, bonuses: [mockBonus({ wager: 0, maxWin: 3000 })] });
   expect(bugs(r)).toBe('');

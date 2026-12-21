@@ -5,8 +5,10 @@ export type BonusKind = 'freespins' | 'money' | 'coins' | 'freebet';
 /** What a CRM colleague sends: how the bonus is meant to work. */
 export interface BonusRequest {
   site: string;
-  /** Exact name as the player sees it. */
+  /** Exact name as the player sees it; may be empty when nodeId is given. */
   name: string;
+  /** ID of the promotion node in the CRM. */
+  nodeId?: string;
   kind: BonusKind;
   source: { type: 'manual'; /** Missing = given to every account of the pool. */ account?: string } | { type: 'promocode'; code: string } | { type: 'promotion' };
   game?: string;
@@ -32,6 +34,8 @@ export interface Wallet {
 /** One bonus on the account, read from the site's own responses. Missing field = the site does not send it. */
 export interface BonusInstance {
   id: string;
+  /** ID of the CRM promotion node, if the site passes it on. */
+  nodeId?: string;
   name: string;
   status: 'available' | 'active' | 'closed' | 'unknown';
   game?: string;

@@ -8,6 +8,7 @@
       "list": "data.items",
       "fields": {
         "id": "id",
+        "nodeId": "nodeId",
         "name": "name",
         "status": "state",
         "game": "game",

@@ -22,6 +22,12 @@ function numbers(text: string, patterns: RegExp[]): number[] {
   return [...out];
 }
 
+/** The wagering multiplier alone: many cards show it only once the free spins are over. */
+export function cardWager(text: string): number | undefined {
+  const found = numbers(text, PATTERNS.wager);
+  return found.length === 1 ? found[0] : undefined;
+}
+
 export function compareCardText(text: string, req: BonusRequest, lang: Lang): Finding[] {
   const out: Finding[] = [];
   const check = (what: string, expected: number | undefined, patterns: RegExp[]) => {

@@ -1,5 +1,6 @@
 /** Report as plain text for Telegram and the terminal. No addresses, tokens or logins in it. */
 import type { AccountStatus, Account, Check } from './pool';
+import { titleOf } from './request';
 import type { CheckReport, Verdict } from './types';
 
 export const VERDICT_TEXT: Record<Verdict, string> = {
@@ -23,7 +24,7 @@ export function reportText(check: Check, r: CheckReport): string {
   const lines = [...r.findings].sort((a, b) => order[a.level] - order[b.level]).map((f) => `${ICON[f.level]} ${f.text}`);
   return [
     `${VERDICT_TEXT[r.verdict]}`,
-    `№${check.id}, ${check.site}: «${check.request.name}»${check.account ? `, аккаунт ${check.account}` : ''}`,
+    `№${check.id}, ${check.site}: ${titleOf(check.request)}${check.account ? `, аккаунт ${check.account}` : ''}`,
     r.reason ? `Почему закончено: ${r.reason}` : undefined,
     '',
     ...lines,

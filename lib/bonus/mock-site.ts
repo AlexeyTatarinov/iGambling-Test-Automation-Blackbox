@@ -11,6 +11,10 @@ export type Defect = 'wager-multiplier' | 'progress-stuck' | 'counter-stuck' | '
 
 export interface MockBonus {
   id: string;
+  /** CRM promotion node. */
+  nodeId?: string;
+  /** The card names the multiplier only once wagering has started. */
+  lateWager?: number;
   name: string;
   state: 'AVAILABLE' | 'ACTIVE' | 'CLOSED';
   type: 'freespins' | 'money';
@@ -131,7 +135,7 @@ export async function startMockSite(over: Partial<Omit<MockState, 'defects'>> & 
          const d = document.createElement('article');
          d.dataset.bonus = b.id;
          const spins = b.spins ? b.spins + ' giros gratis en ' + b.game + '. ' : '';
-         const wager = ${bad('card-text')} ? 20 : b.wager;
+         const wager = b.lateWager ? (b.wagerTarget ? b.lateWager : 0) : ${bad('card-text')} ? 20 : b.wager;
          d.innerHTML = '<h3></h3><p>' + spins + (wager ? 'Requisito de apuesta: x' + wager + '.' : 'Tus ganancias son tuyas.') + '</p>'
            + (b.state === 'AVAILABLE' ? '<button class="on">Activar</button>' : '<button class="off">Cancelar bono</button>');
          d.querySelector('h3').textContent = b.name;

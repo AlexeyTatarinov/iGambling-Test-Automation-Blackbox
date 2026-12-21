@@ -4,7 +4,7 @@ import type { BrowserContext, Locator, Page } from '@playwright/test';
 import { parsePattern, type Site } from '../../config/sites';
 import { BALANCE_URL, type WalletResponse } from '../wallet';
 import { decodePayload, getPath, readNumber, readText } from './payload';
-import { fill, type BonusProfile, type GameProfile, type ProviderProfile, type Step } from './profile';
+import { fill, gameKey, type BonusProfile, type GameProfile, type ProviderProfile, type Step } from './profile';
 import { Stop, type BonusDriver, type BonusInstance, type BonusRequest, type Round, type Wallet } from './types';
 
 interface Seen {
@@ -96,6 +96,7 @@ export class WebDriver implements BonusDriver {
       const remaining = num(f.wagerRemaining);
       return {
         id: text(f.id) ?? '',
+        nodeId: text(f.nodeId),
         name: text(f.name) ?? '',
         status: statuses[text(f.status) ?? ''] ?? 'unknown',
         game: text(f.game),
@@ -172,7 +173,7 @@ export class WebDriver implements BonusDriver {
 
   async openGame(slug: string): Promise<{ spinsLeft?: number }> {
     await this.closeGame();
-    const profile = this.profile.games.find((g) => g.slug === slug);
+    const profile = this.profile.games.find((g) => gameKey(g.slug) === gameKey(slug));
     if (!profile) throw new Stop('not-verified', `игра «${slug}» не описана в профиле сайта: нужна запись прохода с ней`);
     const provider = this.profile.providers.find((p) => p.name === profile.provider);
     if (!provider) throw new Stop('not-verified', `провайдер «${profile.provider}» не описан в профиле сайта`);
@@ -191,7 +192,7 @@ export class WebDriver implements BonusDriver {
       if (url.test(ws.url())) ws.on('framereceived', (d) => this.onMessage(provider, d.payload.toString()));
     });
 
-    await page.goto(this.url(this.profile.game.url, { game: slug, section: profile.section ?? 'slots' }), { waitUntil: 'domcontentloaded', timeout: this.timeoutMs * 2 });
+    await page.goto(this.url(this.profile.game.url, { game: profile.slug, section: profile.section ?? 'slots' }), { waitUntil: 'domcontentloaded', timeout: this.timeoutMs * 2 });
     if (this.profile.game.launch) await page.locator(this.profile.game.launch).first().click({ timeout: this.timeoutMs });
     const frame = page.locator(this.profile.game.frame).first();
     await frame.waitFor({ timeout: this.timeoutMs }).catch(() => {

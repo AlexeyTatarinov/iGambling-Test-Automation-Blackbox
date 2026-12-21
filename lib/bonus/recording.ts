@@ -71,6 +71,15 @@ export function growsLikeProgress(values: number[], times: number[]): boolean {
   return seconds <= 0 || Math.abs(grown - seconds) > Math.max(2, seconds * 0.05);
 }
 
+/** Where a value the player typed in a note ("id 12345") occurs in the data: finds the field with the CRM node ID. */
+export function findValue(value: unknown, wanted: string, prefix = '', out: string[] = []): string[] {
+  if (out.length > 20) return out;
+  if (value !== null && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) findValue(v, wanted, Array.isArray(value) ? `${prefix}[]` : prefix ? `${prefix}.${k}` : k, out);
+  } else if (value !== null && value !== undefined && String(value).toLowerCase() === wanted.toLowerCase()) out.push(prefix);
+  return out;
+}
+
 const KEYWORD = /bonus|wager|rollover|free.?(spin|round|bet)|spins?\b|promo|campaign|reward|coin|mission|turnover|contribut/i;
 
 export function analyzeRecording(dir: string): string {
@@ -80,6 +89,8 @@ export function analyzeRecording(dir: string): string {
   const wallet = rows(dir, 'wallet.jsonl');
   const clicks = rows(dir, 'clicks.jsonl');
 
+  const wantedIds = [...new Set(marks.flatMap((m) => [...String(m.text).matchAll(/\bid(?:\s+(?:ноды|бонуса|node))?[\s:#№=]+([\w-]{2,64})/gi)].map((x) => x[1])))];
+  const idHits = new Map<string, Set<string>>(wantedIds.map((id) => [id, new Set()]));
   const series = new Map<string, Series>();
   const groups = new Map<string, { n: number; readable: number; keys: Set<string>; sample?: unknown }>();
   const take = (source: string, raw: string, t: number) => {
@@ -90,6 +101,7 @@ export function analyzeRecording(dir: string): string {
     if (body === undefined) return;
     g.readable++;
     g.sample ??= body;
+    for (const [id, hits] of idHits) for (const p of findValue(body, id)) if (hits.size < 20) hits.add(`\`${p}\` — ${source}`);
     for (const [p, v] of numbersOf(body)) {
       const key = `${source} ${p}`;
       const s = series.get(key) ?? { source, path: p, values: [], times: [] };
@@ -132,6 +144,8 @@ export function analyzeRecording(dir: string): string {
   }
   events.sort((a, b) => a.t - b.t);
   out.push(...(events.length ? events.map((e) => `- ${e.t} с — ${e.text}`) : ['- пусто']));
+
+  for (const [id, hits] of idHits) out.push('', `## Где встретился ID ${id}`, '', ...(hits.size ? [...hits].map((h) => `- ${h}`) : ['- нигде: сайт этот ID не отдаёт']));
 
   out.push('', '## Похоже на остаток фриспинов (уменьшается на 1)', '', ...list(down));
   out.push('', '## Похоже на прогресс отыгрыша (только растёт)', '', ...list(up));

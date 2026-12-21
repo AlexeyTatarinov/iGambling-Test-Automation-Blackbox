@@ -56,7 +56,7 @@ export interface BonusProfile {
     /** Path to the array; empty = the response itself. */
     list: string;
     fields: { id: string; name: string; status: string } & Partial<
-      Record<'game' | 'spinsTotal' | 'spinsLeft' | 'spinValue' | 'amount' | 'wagerMultiplier' | 'wagerTarget' | 'wagerProgress' | 'wagerRemaining' | 'maxWin' | 'activateBy' | 'wagerBy', string>
+      Record<'nodeId' | 'game' | 'spinsTotal' | 'spinsLeft' | 'spinValue' | 'amount' | 'wagerMultiplier' | 'wagerTarget' | 'wagerProgress' | 'wagerRemaining' | 'maxWin' | 'activateBy' | 'wagerBy', string>
     >;
     /** Site's status → ours. */
     statuses: Record<string, 'available' | 'active' | 'closed'>;
@@ -84,6 +84,9 @@ export function getProfile(site: string): BonusProfile {
   if (!p) throw new Error(`Для сайта «${site}» ещё нет профиля бонусов: сначала запись ручного прохода (npm run recon)`);
   return p;
 }
+
+/** "Sweet Demo" and "sweet-demo" are the same game. */
+export const gameKey = (s: string) => s.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
 export function fill(text: string, vars: Record<string, string | undefined>): string {
   // A quote inside a bonus name would end the selector early.

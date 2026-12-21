@@ -4,6 +4,7 @@ import type { BonusKind, BonusRequest } from './types';
 
 const FIELDS: [key: string, label: string, aliases: RegExp][] = [
   ['site', 'Сайт', /^(сайт|site)$/],
+  ['nodeId', 'ID ноды', /^(id ноды|id|нода|node id|node)$/],
   ['name', 'Бонус', /^(бонус|название|bonus|name)$/],
   ['kind', 'Тип', /^(тип|type)$/],
   ['source', 'Получение', /^(получение|source)$/],
@@ -23,7 +24,7 @@ const LABEL = Object.fromEntries(FIELDS.map(([k, l]) => [k, l]));
 
 const KINDS: [BonusKind, string, RegExp][] = [
   ['freespins', 'фриспины', /^(фри-?спины|free ?spins)$/],
-  ['money', 'деньги', /^(деньги|бонусные деньги|money)$/],
+  ['money', 'деньги', /^(деньги|бонусные деньги|бонус к депозиту|money|deposit)$/],
   ['coins', 'коины', /^(коины|coins)$/],
   ['freebet', 'фрибет', /^(фри-?бет|free ?bet)$/],
 ];
@@ -77,7 +78,9 @@ export function parseRequest(text: string, sites: string[]): ParsedRequest {
 
   const site = must('site');
   if (site && !sites.includes(site)) errors.push(`не знаю сайт «${site}»; есть: ${sites.join(', ')}`);
-  const name = must('name');
+  const nodeId = raw.nodeId;
+  if (nodeId && !/^[\w-]{1,64}$/.test(nodeId)) errors.push('«ID ноды»: только буквы, цифры, - и _, без пробелов');
+  if (!nodeId && !raw.name) errors.push('нужно поле «ID ноды» или «Бонус»');
 
   const kindText = must('kind').toLowerCase();
   const kind = KINDS.find(([, , rx]) => rx.test(kindText))?.[0];
@@ -108,7 +111,8 @@ export function parseRequest(text: string, sites: string[]): ParsedRequest {
   if (isSpins && !raw.winningsTo) must('winningsTo');
   const request = {
     site,
-    name,
+    name: raw.name ?? '',
+    nodeId,
     kind,
     source,
     game: raw.game,
@@ -134,6 +138,7 @@ export function emptyTemplate(site = ''): string {
   return [
     '/test',
     `Сайт: ${site}`,
+    'ID ноды:',
     'Бонус: точное название',
     'Тип: фриспины',
     'Получение: вручную группа',
@@ -151,10 +156,24 @@ export function emptyTemplate(site = ''): string {
 /** Whether the check has to place bets, so the account must hold no real money. */
 export const needsBets = (r: BonusRequest) => r.wager > 0 || r.kind === 'coins';
 
+/** What to call the bonus in messages. */
+export const titleOf = (r: Pick<BonusRequest, 'name' | 'nodeId'>) => (r.name ? `«${r.name}»` : `ID ${r.nodeId}`);
+
+/** Error of one field on its own, for asking the questions one by one. */
+export function fieldError(key: string, value: string, sites: string[]): string | undefined {
+  const label = `«${LABEL[key]}»`;
+  if (/[\r\n]/.test(value)) return `${label}: одной строкой`;
+  return parseRequest(`${LABEL[key]}: ${value}`, sites).errors.find((e) => e.startsWith(label) || e.startsWith('не знаю сайт'));
+}
+
+/** The template from separate answers. */
+export const joinFields = (values: Record<string, string>) => FIELDS.filter(([k]) => values[k]).map(([k, l]) => `${l}: ${values[k]}`).join('\n');
+
 export function describeRequest(r: BonusRequest): string {
   const src = r.source.type === 'manual' ? `вручную, ${r.source.account ?? 'любой аккаунт пула'}` : r.source.type === 'promocode' ? `промокод ${r.source.code}` : 'акция';
   return [
-    `${r.site}: «${r.name}»`,
+    `${r.site}: ${titleOf(r)}`,
+    r.nodeId && r.name ? `ID ноды: ${r.nodeId}` : undefined,
     `Тип: ${kindLabel(r.kind)}; получение: ${src}`,
     r.spins ? `Спины: ${r.spins}${r.spinValue ? ` по ${r.spinValue}` : ''}, игра ${r.game}` : undefined,
     r.amount ? `Сумма: ${r.amount}` : undefined,

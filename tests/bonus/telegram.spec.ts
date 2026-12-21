@@ -12,19 +12,19 @@ const STRANGER = 22;
 const ADMIN = 33;
 
 test('request → button → check → report, with strangers kept out', async () => {
-  test.setTimeout(90_000);
+  test.setTimeout(120_000);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bonus-bot-'));
   Object.assign(process.env, { DATA_DIR: dir, DB_FILE: path.join(dir, 'bot.db') });
   const { DB_FILE } = await import('../../lib/db');
   expect(DB_FILE).toBe(path.join(dir, 'bot.db')); // never the real pool
   const pool = await import('../../lib/bonus/pool');
   const { BonusBot, botConfig } = await import('../../lib/bonus/telegram');
-  const { mockSiteConfig, startMockSite } = await import('../../lib/bonus/mock-site');
+  const { mockBonus, mockSiteConfig, startMockSite } = await import('../../lib/bonus/mock-site');
   const { SITES } = await import('../../config/sites');
   const siteId = SITES[0].id;
   const profile = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'config', 'bonus-profiles.json'), 'utf8'))[0];
 
-  const calls: { method: string; body: any }[] = [];
+  const calls: { method: string; body: any; id: number }[] = [];
   const queue: any[] = [];
   let updateId = 1;
   let messageId = 100;
@@ -34,9 +34,10 @@ test('request → button → check → report, with strangers kept out', async (
     const raw = Buffer.concat(chunks).toString('latin1');
     const method = req.url!.split('/').pop()!;
     const body = raw.startsWith('{') ? JSON.parse(Buffer.concat(chunks).toString()) : raw;
-    if (method !== 'getUpdates') calls.push({ method, body });
+    const id = ++messageId;
+    if (method !== 'getUpdates') calls.push({ method, body, id });
     else if (!queue.length) await new Promise((r) => setTimeout(r, 50));
-    const result = method === 'getMe' ? { username: 'demo_bot' } : method === 'getUpdates' ? queue.splice(0) : { message_id: ++messageId };
+    const result = method === 'getMe' ? { username: 'demo_bot' } : method === 'getUpdates' ? queue.splice(0) : { message_id: id };
     res.end(JSON.stringify({ ok: true, result }));
   });
   await new Promise<void>((r) => telegram.listen(0, '127.0.0.1', r));
@@ -46,8 +47,17 @@ test('request → button → check → report, with strangers kept out', async (
   const bot = new BonusBot(config, { site: mockSiteConfig(mock.url), profile, mode: 'bets', timeoutMs: 4000, engine: { pollMs: 100, settleMs: 2000, bets: 2 } });
   pool.addAccount('co-1', siteId);
 
-  const say = (text: string, from = AUTHOR, chat = CHAT) => queue.push({ update_id: updateId++, message: { text, from: { id: from }, chat: { id: chat }, is_topic_message: true, message_thread_id: 7 } });
+  const topic = (chat: number) => (chat === CHAT ? { is_topic_message: true, message_thread_id: 7 } : {});
+  const say = (text: string, from = AUTHOR, chat = CHAT, replyTo?: number) => queue.push({ update_id: updateId++, message: { text, from: { id: from }, chat: { id: chat }, ...topic(chat), reply_to_message: replyTo && { message_id: replyTo } } });
   const press = (data: string, from = AUTHOR) => queue.push({ update_id: updateId++, callback_query: { id: 'q', data, from: { id: from }, message: { message_id: 1, chat: { id: CHAT } } } });
+  /** Presses a button of the newest question by its label. */
+  const tap = async (question: RegExp, label: string, chat = AUTHOR, from = AUTHOR) => {
+    const find = () => calls.findLast((c) => c.method === 'sendMessage' && c.body.chat_id === chat && c.body.reply_markup && question.test(c.body.text));
+    await expect.poll(() => !!find(), { timeout: 5000, message: String(question) }).toBe(true);
+    const c = find()!;
+    const button = c.body.reply_markup.inline_keyboard.flat().find((b: any) => b.text === label);
+    queue.push({ update_id: updateId++, callback_query: { id: 'q', data: button.callback_data, from: { id: from }, message: { message_id: c.id, chat: { id: chat }, ...topic(chat) } } });
+  };
   const last = (method: string, re: RegExp) => calls.findLast((c) => c.method === method && re.test(JSON.stringify(c.body)));
   const expectCall = (method: string, re: RegExp, timeout = 5000) => expect.poll(() => !!last(method, re), { timeout, message: `${method} ${re}` }).toBe(true);
 
@@ -77,6 +87,47 @@ test('request → button → check → report, with strangers kept out', async (
     expect(pool.getCheck(1)).toMatchObject({ status: 'done', account: 'co-1' });
     expect(pool.getAccount('co-1')).toMatchObject({ status: 'free', hasRealMoney: false });
     expect(pool.listChecks('queued')).toHaveLength(0);
+
+    // The same through the dialogue, in private: nothing is accepted from people outside the list.
+    say('/start', STRANGER, STRANGER);
+    await expectCall('sendMessage', /Вас нет в списке/);
+    mock.state.bonuses = [mockBonus({ id: 'second', nodeId: '4242' })];
+    say('/start', AUTHOR, AUTHOR);
+    await tap(/Какой тип бонуса/, 'Фриспины');
+    if (SITES.length > 1) await tap(/На каком сайте/, siteId);
+    await expectCall('sendMessage', /ID promotion-ноды/);
+    say('4242', AUTHOR, AUTHOR);
+    await tap(/называется на карточке/, 'Пропустить');
+    await tap(/получит бонус/, 'Выдан вручную');
+    await tap(/тестовый аккаунт выдан/, 'co-1');
+    await expectCall('sendMessage', /В какой игре/);
+    say('Sweet Demo', AUTHOR, AUTHOR);
+    await expectCall('sendMessage', /Сколько фриспинов/);
+    say('пять', AUTHOR, AUTHOR);
+    await expectCall('sendMessage', /нужно число[\s\S]*Сколько фриспинов/);
+    say('5', AUTHOR, AUTHOR);
+    await tap(/Номинал/, 'Пропустить');
+    await expectCall('sendMessage', /множитель вейджера/);
+    say('30', AUTHOR, AUTHOR);
+    await tap(/потолок выигрыша/, 'Нет');
+    await tap(/Проверяем это/, 'Запустить');
+    await expect.poll(() => pool.getCheck(2)?.status, { timeout: 30_000 }).toBe('done');
+    expect(pool.getCheck(2)).toMatchObject({ request: { nodeId: '4242', spins: 5, wager: 30, winningsTo: 'bonus' }, report: { verdict: 'passed' } });
+
+    // In the group: other people's buttons and talk are not answers, a reply to the question is.
+    say('/start');
+    await tap(/Какой тип бонуса/, 'Фрибет', CHAT, STRANGER);
+    await expectCall('answerCallbackQuery', /не действует/);
+    await tap(/Какой тип бонуса/, 'Фрибет', CHAT);
+    if (SITES.length > 1) await tap(/На каком сайте/, siteId, CHAT);
+    await expectCall('sendMessage', /ID promotion-ноды[^"]*ответьте на это сообщение/);
+    const asked = last('sendMessage', /ID promotion-ноды/)!.id;
+    say('обед в 13:00');
+    say('777', AUTHOR, CHAT, asked);
+    await expect.poll(() => calls.filter((c) => /называется на карточке/.test(JSON.stringify(c.body)) && c.method === 'sendMessage' && c.body.chat_id === CHAT).length).toBe(1);
+    expect(last('sendMessage', /без пробелов/)).toBeUndefined();
+    say('/cancel');
+    await expectCall('sendMessage', /Заявка отменена/);
 
     // Given by hand: asks first, then waits for a new bonus and says that it has not come.
     press('again:1');

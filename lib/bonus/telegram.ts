@@ -6,15 +6,17 @@
 import fs from 'node:fs';
 import { SITES } from '../../config/sites';
 import * as pool from './pool';
-import { describeRequest, emptyTemplate, parseRequest } from './request';
+import { loadProfiles } from './profile';
+import { describeRequest, emptyTemplate, parseRequest, titleOf } from './request';
 import { poolText, reportText } from './report-text';
 import type { CheckReport } from './types';
+import { Wizard } from './wizard';
 import { Worker, type WorkerEvents } from './worker';
 import type { RunOptions } from './runner';
 
 export interface BotConfig {
   token: string;
-  /** Chats the bot works in. Anywhere else it only tells the ids needed for this list. */
+  /** Group chats the bot works in. In private it talks to listed users only. */
   chats: number[];
   /** Who may send requests; empty = everyone in those chats. */
   users: number[];
@@ -35,12 +37,24 @@ type Keyboard = { text: string; callback_data: string }[][];
 const html = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 /** Not more often than this per status message: Telegram limits edits. */
 const EDIT_EVERY = 12_000;
+/** An unfinished dialogue is forgotten after this. */
+const DIALOGUE_MS = 60 * 60_000;
+
+interface Dialogue {
+  wizard: Wizard;
+  chat: number;
+  thread?: number;
+  user: number;
+  /** Message with the current question: only its buttons work. */
+  message?: number;
+}
 
 export class BonusBot {
   readonly worker: Worker;
   private stopped = false;
   private offset = 0;
   private name = '';
+  private readonly dialogues = new Map<string, Dialogue>();
   private readonly edits = new Map<number, { at: number; timer?: NodeJS.Timeout }>();
 
   constructor(private readonly config: BotConfig, run: RunOptions = {}) {
@@ -85,7 +99,8 @@ export class BonusBot {
   }
 
   private async tellAdmins(text: string): Promise<void> {
-    if (this.config.chats[0]) await this.send(this.config.chats[0], undefined, `⚠️ ${text}`).catch((e) => this.warn(e));
+    const to = this.config.chats[0] ?? this.config.admins[0];
+    if (to) await this.send(to, undefined, `⚠️ ${text}`).catch((e) => this.warn(e));
   }
 
   /** Progress in the status message of a check; intermediate steps may be skipped. */
@@ -101,7 +116,7 @@ export class BonusBot {
       this.call('editMessageText', {
         chat_id: o.chat,
         message_id: o.message,
-        text: `⏳ №${c.id} «${c.request.name}», аккаунт ${c.account}: ${stage}`,
+        text: `⏳ №${c.id} ${titleOf(c.request)}, аккаунт ${c.account}: ${stage}`,
         reply_markup: { inline_keyboard: [[{ text: 'Отменить проверку', callback_data: `cancel:${c.id}` }]] },
       }).catch((err) => this.warn(err));
     }, wait);
@@ -112,7 +127,7 @@ export class BonusBot {
     this.edits.delete(c.id);
     const o = c.origin;
     if (!o) return;
-    if (o.message) await this.call('editMessageText', { chat_id: o.chat, message_id: o.message, text: `№${c.id} «${c.request.name}»: проверка закончена, отчёт ниже` }).catch((e) => this.warn(e));
+    if (o.message) await this.call('editMessageText', { chat_id: o.chat, message_id: o.message, text: `№${c.id} ${titleOf(c.request)}: проверка закончена, отчёт ниже` }).catch((e) => this.warn(e));
     const keyboard: Keyboard = [[{ text: 'Проверить заново', callback_data: `again:${c.id}` }]];
     if (r.cleanup === 'kept') keyboard.unshift([{ text: 'Отменить бонус и вернуть аккаунт', callback_data: `release:${c.id}` }]);
     await this.send(o.chat, o.thread, reportText(c, r), keyboard);
@@ -127,22 +142,131 @@ export class BonusBot {
   }
 
   private isAdmin = (user: number) => this.config.admins.includes(user);
-  private mayAsk = (user: number) => !this.config.users.length || this.config.users.includes(user) || this.isAdmin(user);
+  private isListed = (user: number) => this.config.users.includes(user) || this.isAdmin(user);
+  private mayAsk = (user: number) => !this.config.users.length || this.isListed(user);
+  /** Positive chat id = a private chat, and it equals the user's id. */
+  private mayUse = (chat: number, user: number) => this.config.chats.includes(chat) || (chat === user && this.isListed(user));
+
+  // ---------- the dialogue ----------
+
+  private async startDialogue(chat: number, thread: number | undefined, user: number): Promise<void> {
+    const wizard = new Wizard({
+      sites: SITES.map((s) => s.id),
+      accounts: (site) => pool.listAccounts(site).filter((a) => a.status !== 'out').map((a) => a.id),
+      games: (site) => loadProfiles().find((p) => p.site === site)?.games.map((g) => g.slug) ?? [],
+    });
+    const d: Dialogue = { wizard, chat, thread, user };
+    this.dialogues.set(this.dialogueKey(chat, thread, user), d);
+    await this.askNext(d);
+  }
+
+  private dialogueKey = (chat: number, thread: number | undefined, user: number) => `${chat}:${thread ?? 0}:${user}`;
+
+  private dialogue(chat: number, thread: number | undefined, user: number): Dialogue | undefined {
+    const key = this.dialogueKey(chat, thread, user);
+    const d = this.dialogues.get(key);
+    if (d && Date.now() - d.wizard.touched > DIALOGUE_MS) this.dialogues.delete(key);
+    return this.dialogues.get(key);
+  }
+
+  private async askNext(d: Dialogue, problem?: string): Promise<void> {
+    const q = d.wizard.question();
+    if (!q) return this.confirm(d);
+    const rows: Keyboard = [];
+    q.options.forEach((o, i) => {
+      if (i % 2 === 0) rows.push([]);
+      rows.at(-1)!.push({ text: o.label, callback_data: `w:${i}` });
+    });
+    // In a group the bot only sees replies to its own messages.
+    const hint = q.typed && d.chat !== d.user ? '\n(ответьте на это сообщение)' : '';
+    const sent = await this.send(d.chat, d.thread, `${problem ? `${problem}\n\n` : ''}${q.text}${hint}`, rows.length ? rows : undefined);
+    d.message = sent.message_id;
+  }
+
+  private async confirm(d: Dialogue): Promise<void> {
+    const { request, errors } = d.wizard.result();
+    const fix = { text: 'Исправить', callback_data: 'w:fix' };
+    const drop = { text: 'Отмена', callback_data: 'w:drop' };
+    if (!request) {
+      const sent = await this.send(d.chat, d.thread, `Не сходится:\n${errors.map((e) => `• ${e}`).join('\n')}`, [[fix, drop]]);
+      d.message = sent.message_id;
+      return;
+    }
+    const sent = await this.send(d.chat, d.thread, `Проверяем это?\n\n${describeRequest(request)}`, [[{ text: 'Запустить', callback_data: 'w:go' }], [fix, drop]]);
+    d.message = sent.message_id;
+  }
+
+  private async onDialogueButton(q: any, answer: (text?: string, alert?: boolean) => Promise<unknown>): Promise<void> {
+    const m = q.message;
+    const thread = m.is_topic_message ? m.message_thread_id : undefined;
+    const d = this.dialogue(m.chat.id, thread, q.from.id);
+    if (!d || d.message !== m.message_id) return void (await answer('Эта кнопка уже не действует. Начать заново: /start', true));
+    await answer();
+    const what = String(q.data).slice(2);
+    const close = (text: string) => this.call('editMessageText', { chat_id: d.chat, message_id: m.message_id, text }).catch((e) => this.warn(e));
+    const forget = () => this.dialogues.delete(this.dialogueKey(d.chat, d.thread, d.user));
+
+    if (what === 'drop') {
+      forget();
+      return void (await close('Отменено. Начать заново: /start'));
+    }
+    if (what === 'fix') {
+      const rows: Keyboard = d.wizard.editable().map((s) => [{ text: s.title, callback_data: `w:edit-${s.key}` }]);
+      const sent = await this.send(d.chat, d.thread, 'Что исправить?', rows);
+      d.message = sent.message_id;
+      return;
+    }
+    if (what.startsWith('edit-')) {
+      d.wizard.reopen(what.slice(5));
+      return this.askNext(d);
+    }
+    if (what === 'go') {
+      const { request } = d.wizard.result();
+      if (!request) return;
+      forget();
+      const check = pool.createCheck(request, 'draft', { chat: d.chat, thread: d.thread, user: d.user, message: m.message_id });
+      return this.launch(check, m.message_id);
+    }
+    const question = d.wizard.question();
+    const option = question?.options[Number(what)];
+    if (!question || !option) return;
+    d.wizard.answer(option.value, true);
+    await close(`${question.text}\n— ${option.label}`);
+    await this.askNext(d);
+  }
+
+  /** Puts a confirmed check into the queue and says so in its message. */
+  private async launch(check: pool.Check, message: number): Promise<void> {
+    if (!pool.enqueue(check.id)) return;
+    const place = pool.listChecks('queued').findIndex((c) => c.id === check.id) + pool.listChecks('running').length;
+    const none = pool.listAccounts(check.site).every((a) => a.status === 'out');
+    const note = none ? '. Но в пуле нет ни одного аккаунта этого сайта, проверка будет ждать' : place ? `, перед вами в очереди: ${place}` : '';
+    await this.call('editMessageText', { chat_id: check.origin!.chat, message_id: message, text: `№${check.id} ${titleOf(check.request)}: принято${note}` }).catch((e) => this.warn(e));
+    this.worker.poke();
+  }
 
   async handle(update: any): Promise<void> {
     if (update.callback_query) return this.onButton(update.callback_query);
     const m = update.message;
     if (!m?.text || !m.from) return;
     const [, command, addressee] = /^\/(\w+)(?:@(\w+))?/.exec(m.text) ?? [];
-    if (!command || (addressee && addressee.toLowerCase() !== this.name.toLowerCase())) return;
+    if (addressee && addressee.toLowerCase() !== this.name.toLowerCase()) return;
     const chat: number = m.chat.id;
     const thread: number | undefined = m.is_topic_message ? m.message_thread_id : undefined;
+    if (!command) {
+      const d = this.dialogue(chat, thread, m.from.id);
+      // In a group only a reply to the question is an answer: people talk there about other things too.
+      if (!d || (chat !== m.from.id && m.reply_to_message?.message_id !== d.message) || !d.wizard.question()) return;
+      return this.askNext(d, d.wizard.answer(m.text));
+    }
     const reply = (text: string, k?: Keyboard, asHtml?: boolean) => this.send(chat, thread, text, k, asHtml);
 
     if (command === 'id') return void (await reply(`Чат: ${chat}\nВы: ${m.from.id}`));
-    if (!this.config.chats.includes(chat)) return void (await reply('Этот чат не в списке. Команда /id покажет номера для настройки.'));
-    if (!this.mayAsk(m.from.id)) return void (await reply('Вас нет в списке тех, кто может отправлять проверки.'));
+    if (!this.mayUse(chat, m.from.id)) return void (await reply(chat === m.from.id ? 'Вас нет в списке. Передайте админу свой номер, его покажет /id.' : 'Этот чат не в списке. Команда /id покажет номера для настройки.'));
+    if (chat !== m.from.id && !this.mayAsk(m.from.id)) return void (await reply('Вас нет в списке тех, кто может отправлять проверки.'));
 
+    if (command === 'start' || command === 'new') return this.startDialogue(chat, thread, m.from.id);
+    if (command === 'cancel') return void (await reply(this.dialogues.delete(this.dialogueKey(chat, thread, m.from.id)) ? 'Заявка отменена.' : 'Нечего отменять.'));
     if (command === 'pool') return void (await reply(poolText(pool.listAccounts())));
     if (command === 'release') {
       if (!this.isAdmin(m.from.id)) return void (await reply('Возвращать аккаунты могут только админы.'));
@@ -160,7 +284,7 @@ export class BonusBot {
       const sent = await reply(`Правильно понял?\n\n${describeRequest(parsed.request)}`, [[{ text: 'Запустить', callback_data: `run:${check.id}` }]]);
       return pool.setOrigin(check.id, { ...origin, message: sent.message_id });
     }
-    if (command === 'help' || command === 'start') await reply('/test — проверить бонус\n/pool — тестовые аккаунты\n/release <аккаунт> — отменить бонус и вернуть аккаунт (админы)\n/id — номера чата и пользователя');
+    if (command === 'help') await reply('/start — проверить бонус, бот задаст вопросы\n/cancel — бросить заполнение\n/test — то же одним сообщением, по шаблону\n/pool — тестовые аккаунты\n/release <аккаунт> — отменить бонус и вернуть аккаунт (админы)\n/id — номера чата и пользователя');
   }
 
   private release(id: string): string {
@@ -175,18 +299,16 @@ export class BonusBot {
 
   private async onButton(q: any): Promise<void> {
     const answer = (text?: string, alert = false) => this.call('answerCallbackQuery', { callback_query_id: q.id, text, show_alert: alert });
+    if (!q.message) return void (await answer());
+    if (String(q.data).startsWith('w:')) return this.onDialogueButton(q, answer);
     const [action, idText] = String(q.data).split(':');
     const check = pool.getCheck(Number(idText));
     const chat = q.message?.chat.id;
-    if (!check?.origin || chat !== check.origin.chat || !this.config.chats.includes(chat)) return void (await answer('Проверка не найдена', true));
+    if (!check?.origin || chat !== check.origin.chat || !this.mayUse(chat, q.from.id)) return void (await answer('Проверка не найдена', true));
     if (q.from.id !== check.origin.user && !this.isAdmin(q.from.id)) return void (await answer('Кнопка для автора заявки и админов', true));
 
     if (action === 'run') {
-      if (pool.enqueue(check.id)) {
-        const place = pool.listChecks('queued').findIndex((c) => c.id === check.id) + pool.listChecks('running').length;
-        await this.call('editMessageText', { chat_id: chat, message_id: q.message.message_id, text: `№${check.id} «${check.request.name}»: принято${place ? `, перед вами в очереди: ${place}` : ''}` }).catch((e) => this.warn(e));
-        this.worker.poke();
-      }
+      await this.launch(check, q.message.message_id);
       return void (await answer());
     }
     if (action === 'cancel') return void (await answer(this.worker.cancel(check.id) ? 'Останавливаю и убираю за собой' : 'Эта проверка уже закончилась'));
@@ -197,10 +319,10 @@ export class BonusBot {
     if (action === 'again' || action === 'again-yes') {
       // The same bonus given by hand cannot be taken twice: someone has to give the corrected one first.
       if (action === 'again' && check.request.source.type === 'manual') {
-        await this.send(chat, check.origin.thread, `Исправленный бонус «${check.request.name}» уже выдан${check.request.source.account ? ` на ${check.request.source.account}` : ''}?`, [[{ text: 'Да, выдан', callback_data: `again-yes:${check.id}` }]]);
+        await this.send(chat, check.origin.thread, `Исправленный бонус ${titleOf(check.request)} уже выдан${check.request.source.account ? ` на ${check.request.source.account}` : ''}?`, [[{ text: 'Да, выдан', callback_data: `again-yes:${check.id}` }]]);
         return void (await answer());
       }
-      const sent = await this.send(chat, check.origin.thread, `«${check.request.name}»: повторная проверка принята`);
+      const sent = await this.send(chat, check.origin.thread, `${titleOf(check.request)}: повторная проверка принята`);
       pool.createCheck(check.request, 'queued', { ...check.origin, message: sent.message_id });
       this.worker.poke();
       return void (await answer());
@@ -214,6 +336,7 @@ export class BonusBot {
     console.log(`Бот @${me.username} работает. Чатов в списке: ${this.config.chats.length}.`);
     if (!this.config.chats.length) console.log('Добавьте бота в рабочий чат, напишите там /id и впишите номер чата в TELEGRAM_BONUS_CHATS.');
     for (const c of pool.recoverAfterRestart()) if (c.origin) await this.sendReport(pool.getCheck(c.id)!, pool.getCheck(c.id)!.report!).catch((e) => this.warn(e));
+    await this.call('setMyCommands', { commands: [{ command: 'start', description: 'Проверить бонус' }, { command: 'pool', description: 'Тестовые аккаунты' }, { command: 'cancel', description: 'Бросить заполнение' }, { command: 'help', description: 'Все команды' }] }).catch((e) => this.warn(e));
     const work = this.worker.loop();
     while (!this.stopped) {
       try {

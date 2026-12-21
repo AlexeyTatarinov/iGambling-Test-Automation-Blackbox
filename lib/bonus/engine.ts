@@ -4,7 +4,9 @@
  */
 import type { Lang } from '../../config/sites';
 import { CURRENCY_DECIMALS } from '../money';
-import { compareCardText } from './card-text';
+import { cardWager, compareCardText } from './card-text';
+import { gameKey } from './profile';
+import { titleOf } from './request';
 import { Stop, type BonusDriver, type BonusInstance, type BonusRequest, type CheckReport, type Finding, type Mode, type Round, type Verdict, type Wallet } from './types';
 
 export interface EngineOptions {
@@ -90,7 +92,9 @@ export async function runCheck(driver: BonusDriver, req: BonusRequest, o: Engine
 
     // ---- take ----
     o.onStage?.('жду бонус');
-    const fits = (b: BonusInstance) => norm(b.name) === norm(req.name) && b.status !== 'closed' && !o.seen?.has(b.id);
+    // The node ID is exact, a name can be shared by a bonus and its older copy. Not every site passes the ID on.
+    const byId = (b: BonusInstance) => (req.nodeId && b.nodeId !== undefined ? b.nodeId === req.nodeId : !!req.name && norm(b.name) === norm(req.name));
+    const fits = (b: BonusInstance) => byId(b) && b.status !== 'closed' && !o.seen?.has(b.id);
     if (req.source.type !== 'manual' && !existing.some(fits)) {
       if (o.mode === 'read') throw new Stop('partial', 'включён режим «только смотреть»: промокод и участие в акции расходуют бонус, поэтому бот их не нажимал');
       touched = true;
@@ -106,10 +110,13 @@ export async function runCheck(driver: BonusDriver, req: BonusRequest, o: Engine
     if (!mine) {
       await shoot('no-bonus');
       const others = list.filter((b) => b.status === 'available').map((b) => `«${b.name}»`);
-      throw new Stop('not-verified', `бонус «${req.name}» не пришёл на аккаунт${others.length ? `; есть другие: ${others.join(', ')}` : ''}`);
+      if (!req.name && list.length && list.every((b) => b.nodeId === undefined)) throw new Stop('not-verified', 'сайт не показывает ID ноды, по одному ID бонус не найти: добавьте в заявку название с карточки');
+      throw new Stop('not-verified', `бонус ${titleOf(req)} не пришёл на аккаунт${others.length ? `; есть другие: ${others.join(', ')}` : ''}`);
     }
     known = new Set(list.map((b) => b.id));
-    add('ok', `бонус «${mine.name}» есть на аккаунте`);
+    add('ok', `бонус «${mine.name}» есть на аккаунте${req.nodeId && mine.nodeId ? `, ID ноды ${mine.nodeId}` : ''}`);
+    if (req.nodeId && mine.nodeId === undefined) add('warn', 'сайт не показывает ID ноды, бонус найден по названию');
+    if (req.name && norm(mine.name) !== norm(req.name)) add('text', `название на карточке «${mine.name}», а в заявке «${req.name}»`);
 
     // ---- terms ----
     o.onStage?.('сверяю условия');
@@ -257,6 +264,21 @@ export async function runCheck(driver: BonusDriver, req: BonusRequest, o: Engine
     return Math.max(0, got);
   }
 
+  /** What the card says about the multiplier now that wagering has started. */
+  async function compareShownWager(b: BonusInstance): Promise<void> {
+    const seen = await driver
+      .cardText(b)
+      .then((t) => (t ? cardWager(t) : undefined))
+      .catch(() => undefined);
+    const wrongAlready = findings.some((f) => f.level === 'text' && f.text.startsWith('текст карточки: вейджер'));
+    if (seen === undefined || wrongAlready) return;
+    // It could not be read before the spins; now it can.
+    const i = findings.findIndex((f) => f.level === 'warn' && f.text.includes('«вейджер»'));
+    if (i >= 0) findings.splice(i, 1);
+    if (seen === req.wager) add('ok', `на карточке после начала отыгрыша: вейджер x${seen}`);
+    else add('text', `на карточке после начала отыгрыша: вейджер x${seen}, а в заявке x${req.wager}`);
+  }
+
   async function checkWagering(credited: number): Promise<void> {
     o.onStage?.('проверяю вейджер');
     const target = credited * req.wager;
@@ -273,6 +295,7 @@ export async function runCheck(driver: BonusDriver, req: BonusRequest, o: Engine
     // The base may be off by one unit of rounding, and the multiplier scales that.
     if (Math.abs(w.wagerTarget! - target) <= unit * (req.wager + 1)) add('ok', `вейджер ${show(w.wagerTarget!)} = ${show(credited)} × ${req.wager}`);
     else add('bug', `вейджер ${show(w.wagerTarget!)}, а должен быть ${show(credited)} × ${req.wager} = ${show(target)}`);
+    await compareShownWager(w);
     if (w.wagerProgress === undefined) throw new Stop('partial', 'сайт не отдаёт прогресс отыгрыша');
     if (!same(w.wagerProgress, 0)) add('bug', `отыгрыш начинается с ${show(w.wagerProgress)}, а не с нуля`);
 
@@ -341,7 +364,7 @@ function compareTerms(b: BonusInstance, req: BonusRequest, same: (a: number, b: 
   num('сумма бонуса', b.amount, req.amount);
   num('вейджер', b.wagerMultiplier, req.wager);
   num('макс. выигрыш', b.maxWin, req.maxWin);
-  if (req.game && b.game && norm(b.game) !== norm(req.game)) add('bug', `игра: на сайте «${b.game}», а в заявке «${req.game}»`);
+  if (req.game && b.game && gameKey(b.game) !== gameKey(req.game)) add('bug', `игра: на сайте «${b.game}», а в заявке «${req.game}»`);
   else if (req.game && !b.game) missing.push('игра');
   const time = (what: string, at: string | undefined, hours: number | undefined) => {
     if (!hours) return;
