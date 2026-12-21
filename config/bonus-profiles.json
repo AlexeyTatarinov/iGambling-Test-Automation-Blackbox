@@ -1,0 +1,53 @@
+[
+  {
+    "site": "demo-casino-co",
+    "wallet": { "real": "available", "bonus": "bonusCasino", "pending": "pendingBet" },
+    "bonuses": {
+      "page": "/{lang}/bonos",
+      "url": "/\\/api\\/bonuses$/",
+      "list": "data.items",
+      "fields": {
+        "id": "id",
+        "name": "name",
+        "status": "state",
+        "game": "game",
+        "spinsTotal": "spins",
+        "spinsLeft": "spinsLeft",
+        "spinValue": "spinValue",
+        "amount": "amount",
+        "wagerMultiplier": "wager",
+        "wagerTarget": "wagerTarget",
+        "wagerProgress": "progress",
+        "maxWin": "maxWin"
+      },
+      "statuses": { "AVAILABLE": "available", "ACTIVE": "active", "CLOSED": "closed" }
+    },
+    "card": { "text": "article[data-bonus=\"{id}\"]" },
+    "actions": {
+      "promocode": [{ "fill": "input[name=promo]", "value": "{code}" }, { "click": "#apply" }],
+      "refusal": "#promo-error",
+      "activate": [{ "click": "article[data-bonus=\"{id}\"] button.on" }],
+      "cancel": [{ "click": "article[data-bonus=\"{id}\"] button.off" }]
+    },
+    "game": { "url": "/{lang}/casino/{section}/game/{game}", "frame": "iframe[data-id=\"casino-game-iframe\"]" },
+    "providers": [
+      {
+        "name": "provider-a",
+        "url": "/\\/provider-a\\/round/",
+        "fields": { "win": "tw", "bet": "c*l", "spinsLeft": "fs" },
+        "round": { "na": "s" },
+        "init": { "na": "init" }
+      },
+      {
+        "name": "provider-b",
+        "url": "/\\/provider-b\\/play/",
+        "fields": { "win": "round.payout", "bet": "round.stake" },
+        "round": { "type": "result" }
+      }
+    ],
+    "games": [
+      { "slug": "sweet-demo", "provider": "provider-a", "loadSeconds": 0.5, "round": [{ "tap": [0.5, 0.9], "pauseMs": 50 }] },
+      { "slug": "fast-demo", "provider": "provider-b", "loadSeconds": 0.5, "round": [{ "tap": [0.5, 0.9], "pauseMs": 50 }], "reference": { "bet": 100, "contribution": 100 } }
+    ]
+  }
+]

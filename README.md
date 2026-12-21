@@ -74,6 +74,17 @@ On a server: `docker compose up -d --build`. One container, all data in `data/`,
 
 Without a server: a private repository can run the checks on GitHub's machines, and the Runs page downloads the results: [docs/GITHUB-RUNS.ru.md](docs/GITHUB-RUNS.ru.md) (in Russian).
 
+## Bonus checker
+
+Verifies bonuses the team configures itself: finds the bonus on a test account, compares its terms and card text with the request, plays the free spins, checks where the winnings land and that wagering counts, then cancels the bonus. Requests come from the terminal or a Telegram bot. Try it on a made-up casino, no accounts needed:
+
+```
+npm run bonus -- demo --show
+npm run bonus -- demo --defect=wager-multiplier
+```
+
+Real sites need a profile built from a recorded manual walkthrough (`npm run recon`), and by default the bot only looks (`BONUS_MODE=read`). Details in Russian: [docs/BONUS-BOT.ru.md](docs/BONUS-BOT.ru.md).
+
 ## Configuration
 
 - `config/*.json` — demo defaults committed to the repository.

@@ -125,6 +125,38 @@ const MIGRATIONS: string[] = [
     details TEXT
   );
   `,
+  `
+  -- Bonus checker: pool of test accounts, queue of checks, bonuses already checked.
+  CREATE TABLE bonus_accounts (
+    id TEXT PRIMARY KEY,                -- also the name of the saved session: .auth/<id>.json
+    site TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'free', -- free | busy | cleanup | review | out
+    has_real_money INTEGER NOT NULL DEFAULT 0,
+    until TEXT,                         -- review: when the bonus is removed anyway
+    note TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE bonus_checks (
+    id INTEGER PRIMARY KEY,
+    site TEXT NOT NULL,
+    account TEXT,
+    status TEXT NOT NULL,               -- draft | queued | running | done
+    request TEXT NOT NULL,              -- JSON
+    verdict TEXT,
+    report TEXT,                        -- JSON
+    origin TEXT,                        -- JSON: the Telegram chat, thread, author and status message
+    created_at TEXT NOT NULL,
+    started_at TEXT,
+    finished_at TEXT
+  );
+  CREATE INDEX bonus_checks_status ON bonus_checks(status, id);
+  CREATE TABLE bonus_seen (
+    account TEXT NOT NULL,
+    instance_id TEXT NOT NULL,
+    check_id INTEGER NOT NULL,
+    PRIMARY KEY (account, instance_id)
+  );
+  `,
 ];
 
 let db: DatabaseSync | undefined;

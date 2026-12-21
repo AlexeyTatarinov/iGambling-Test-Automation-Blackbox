@@ -5,7 +5,11 @@ import { loadSettings } from './config/settings';
 import { proxyFor, selectedSites } from './config/sites';
 import type { TestOptions } from './lib/fixtures';
 
-const projects: Project<TestOptions>[] = [{ name: 'unit', testDir: './tests/unit' }];
+const projects: Project<TestOptions>[] = [
+  { name: 'unit', testDir: './tests/unit' },
+  // The bonus checker against a made-up casino on localhost; no real site is involved.
+  { name: 'bonus', testDir: './tests/bonus' },
+];
 
 for (const site of selectedSites()) {
   const use = {

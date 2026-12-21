@@ -25,6 +25,8 @@ jobs:
           docker run --rm --entrypoint sh igambling-qa -c 'ls -A /app/data; test -z "$(ls -A /app/data)" && test ! -e /app/.env && test ! -e /app/.git'
       - name: Type check inside the image
         run: docker run --rm igambling-qa npm run typecheck
+      - name: Bonus checker against the made-up casino
+        run: docker run --rm --ipc=host igambling-qa npx playwright test --project=bonus --workers=4 --retries=1
       - name: Start and wait until healthy
         run: docker compose up -d --wait --wait-timeout 120
       - name: Smoke test

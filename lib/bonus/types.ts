@@ -1,0 +1,110 @@
+/** Shared types of the bonus checker. The plan's terms: request → account → steps → findings → verdict. */
+
+export type BonusKind = 'freespins' | 'money' | 'coins' | 'freebet';
+
+/** What a CRM colleague sends: how the bonus is meant to work. */
+export interface BonusRequest {
+  site: string;
+  /** Exact name as the player sees it. */
+  name: string;
+  kind: BonusKind;
+  source: { type: 'manual'; /** Missing = given to every account of the pool. */ account?: string } | { type: 'promocode'; code: string } | { type: 'promotion' };
+  game?: string;
+  spins?: number;
+  spinValue?: number;
+  amount?: number;
+  winningsTo?: 'bonus' | 'real';
+  /** 0 = no wagering. */
+  wager: number;
+  maxWin?: number;
+  maxBet?: number;
+  activateHours?: number;
+  wagerHours?: number;
+  keepOnBug?: boolean;
+}
+
+export interface Wallet {
+  real: number;
+  bonus: number;
+  pending: number;
+}
+
+/** One bonus on the account, read from the site's own responses. Missing field = the site does not send it. */
+export interface BonusInstance {
+  id: string;
+  name: string;
+  status: 'available' | 'active' | 'closed' | 'unknown';
+  game?: string;
+  spinsTotal?: number;
+  spinsLeft?: number;
+  spinValue?: number;
+  amount?: number;
+  wagerMultiplier?: number;
+  wagerTarget?: number;
+  wagerProgress?: number;
+  maxWin?: number;
+  activateBy?: string;
+  wagerBy?: string;
+}
+
+/** One finished round as the game provider reported it. */
+export interface Round {
+  bet?: number;
+  win: number;
+  spinsLeft?: number;
+}
+
+/**
+ * How far the bot may go on a real site:
+ *   read  — only looks: finds the bonus and compares its terms (default);
+ *   spins — also claims, activates, plays free spins and cancels the bonus;
+ *   bets  — also places a few minimum bets with bonus money.
+ */
+export type Mode = 'read' | 'spins' | 'bets';
+
+export type Verdict = 'passed' | 'bonus-bug' | 'text-bug' | 'partial' | 'not-verified' | 'stopped';
+
+export interface Finding {
+  level: 'ok' | 'bug' | 'text' | 'warn' | 'partial';
+  text: string;
+}
+
+export interface CheckReport {
+  verdict: Verdict;
+  /** Why the check ended early. */
+  reason?: string;
+  findings: Finding[];
+  instanceId?: string;
+  before?: Wallet;
+  after?: Wallet;
+  shots: string[];
+  /** Account state after the clean-up. */
+  cleanup: 'clean' | 'failed' | 'kept' | 'not-needed';
+  seconds: number;
+}
+
+/** Ends the check with a verdict of its own; not a bug of the bonus. */
+export class Stop extends Error {
+  constructor(readonly verdict: Extract<Verdict, 'partial' | 'not-verified' | 'stopped'>, message: string) {
+    super(message);
+  }
+}
+
+/** What the engine needs from a site. The browser version is in web-driver.ts. */
+export interface BonusDriver {
+  wallet(): Promise<Wallet>;
+  bonuses(): Promise<BonusInstance[]>;
+  /** Enters the promo code or joins the promotion. Returns the site's refusal text, if any. */
+  claim(req: BonusRequest): Promise<string | undefined>;
+  /** Text of the bonus card; undefined when the profile does not say where it is. */
+  cardText(b: BonusInstance): Promise<string | undefined>;
+  activate(b: BonusInstance): Promise<void>;
+  /** Opens a game; returns the free spins the game itself reports before the first spin. */
+  openGame(slug: string): Promise<{ spinsLeft?: number }>;
+  playRound(): Promise<Round>;
+  closeGame(): Promise<void>;
+  cancel(b: BonusInstance): Promise<void>;
+  screenshot(name: string): Promise<string | undefined>;
+  /** Bet of the reference game that a request may use, smallest first. */
+  referenceGames(): { slug: string; bet: number; contribution: number }[];
+}

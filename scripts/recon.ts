@@ -6,14 +6,16 @@
  *   network.jsonl  — every JSON/text response of every page and frame (games included)
  *   ws.jsonl       — WebSocket frames, sent and received, of every page and frame
  *   wallet.jsonl   — each balance response of the site, only when it changed
+ *   clicks.jsonl   — where you pressed: the button on the site or the point inside the game
  *   marks.jsonl    — your notes typed in the terminal, each with screenshots
  *   trace.zip      — Playwright trace (screens, DOM, network); open: npx playwright show-trace
  *
  *   npm run recon -- <site-id> <label>          e.g. npm run recon -- my-site freespins
- *   npm run recon -- <site-id> <label> --headless --url=<url>   (self-test only)
+ *   npm run recon -- <site-id> <label> --account=co-1   (an account of the bonus pool)
+ *   npm run recon -- <site-id> <label> --headless --no-proxy --url=<url> --cdp=<port>   (self-test only)
  *
  * In the terminal: type a note and press Enter to mark a step ("activated bonus").
- * Type q and Enter to finish. Everything goes to data/recon/, which is not in git.
+ * Type q and Enter to finish: the login is saved for the bot and report.md is written. Everything goes to data/recon/, which is not in git.
  * The files contain session tokens: never commit or share them as they are.
  */
 import 'dotenv/config';
@@ -23,11 +25,35 @@ import readline from 'node:readline';
 import { chromium, type Page, type Response } from '@playwright/test';
 import { authFile, getSite, proxyFor } from '../config/sites';
 import { DATA } from '../lib/paths';
+import { analyzeRecording } from '../lib/bonus/recording';
 import { BALANCE_URL } from '../lib/wallet';
 
 const MAX_BODY = 256 * 1024;
-const TEXTUAL = /json|text\/plain|xml/i;
+/** Games answer with all sorts of content types, so requests made by scripts are kept unless they are media. */
+const BINARY = /^(image|audio|video|font)\/|javascript|css|wasm/i;
 const SKIP_URL = /\.(js|css|png|jpe?g|gif|webp|svg|woff2?|ttf|mp3|ogg|wav|mp4|ico)(\?|$)/i;
+
+/** Text, not a function: tsx adds a helper to functions that does not exist in the page. */
+const PRESS_LISTENER = `addEventListener('pointerdown', (e) => {
+  const t = e.target;
+  const el = (t && t.closest && t.closest('button,a,[role=button],input,label,canvas,[data-testid],[data-id]')) || t;
+  if (!el || !el.getAttribute || !window.__reconPress) return;
+  const attr = (n) => el.getAttribute(n) || undefined;
+  window.__reconPress({
+    frame: location.href.slice(0, 300),
+    top: window === window.top,
+    x: +(e.clientX / innerWidth).toFixed(4),
+    y: +(e.clientY / innerHeight).toFixed(4),
+    tag: el.tagName.toLowerCase(),
+    text: (el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 80),
+    id: el.id || undefined,
+    testid: attr('data-testid') || attr('data-id'),
+    name: attr('name'),
+    aria: attr('aria-label'),
+    href: (attr('href') || '').slice(0, 200) || undefined,
+    cls: (attr('class') || '').slice(0, 150) || undefined,
+  });
+}, true);`;
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2).filter((a) => !a.startsWith('--'));
@@ -36,9 +62,12 @@ async function main(): Promise<void> {
   if (!siteId) throw new Error('Usage: npm run recon -- <site-id> <label>');
   const headless = flags.includes('--headless');
   const startUrl = flags.find((f) => f.startsWith('--url='))?.slice(6);
+  const cdp = flags.find((f) => f.startsWith('--cdp='))?.slice(6);
   const noProxy = flags.includes('--no-proxy');
 
   const site = getSite(siteId);
+  const account = flags.find((f) => f.startsWith('--account='))?.slice(10);
+  if (account !== undefined && !/^[\w-]{2,40}$/.test(account)) throw new Error('Account id: 2–40 letters, digits, - or _');
   const label = labelRaw.replace(/[^\w-]+/g, '-');
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const dir = path.join(DATA, 'recon', `${stamp}-${site.id}-${label}`);
@@ -53,15 +82,21 @@ async function main(): Promise<void> {
     w.write(JSON.stringify({ ...ts(), ...row }) + '\n');
   };
 
-  const browser = await chromium.launch({ headless, proxy: noProxy ? undefined : proxyFor(site) });
-  const auth = authFile(site);
+  const browser = await chromium.launch({ headless, proxy: noProxy ? undefined : proxyFor(site), args: cdp ? [`--remote-debugging-port=${cdp}`] : [] });
+  const auth = authFile(account ? { ...site, id: account } : site);
   const context = await browser.newContext({
     locale: site.locale,
     timezoneId: site.timezoneId,
     viewport: site.viewport,
     storageState: fs.existsSync(auth) ? auth : undefined,
   });
-  await context.tracing.start({ screenshots: true, snapshots: true });
+  // The trace keeps form data, so it starts only once the wallet answers: a password typed at login never gets into it.
+  let tracing: Promise<unknown> | undefined;
+
+  // Presses in every page and frame: selectors for the site's buttons, fractions of the box for the drawn ones in games.
+  // Only presses are kept, never what is typed.
+  await context.exposeBinding('__reconPress', (_source, p: object) => log('clicks.jsonl', p));
+  await context.addInitScript({ content: PRESS_LISTENER });
 
   let pageNo = 0;
   const pages = new Map<Page, number>();
@@ -75,12 +110,18 @@ async function main(): Promise<void> {
       const url = r.url();
       if (SKIP_URL.test(url) || url.startsWith('data:')) return;
       const type = r.headers()['content-type'] ?? '';
-      if (!TEXTUAL.test(type)) return;
       const req = r.request();
-      let body = await r.text().catch(() => '');
+      if (BINARY.test(type) || !(['xhr', 'fetch', 'eventsource'].includes(req.resourceType()) || /json/i.test(type))) return;
+      const raw = await r.body().catch(() => Buffer.alloc(0));
+      // Some games answer in a binary format: kept as base64 so that at least its presence is visible.
+      let body = raw.subarray(0, 2000).includes(0) ? `base64:${raw.toString('base64')}` : raw.toString('utf8');
       const truncated = body.length > MAX_BODY;
       if (truncated) body = body.slice(0, MAX_BODY);
-      const post = req.postData();
+      let post = req.postData();
+      if (post && /passw|senha|contrase/i.test(post)) {
+        post = '<removed>';
+        body = '<removed: login>';
+      }
       log('network.jsonl', {
         page: n,
         frame: r.frame()?.url().slice(0, 300),
@@ -95,6 +136,7 @@ async function main(): Promise<void> {
       responses++;
       if (BALANCE_URL.test(url) && r.status() === 200 && body !== lastWallet) {
         lastWallet = body;
+        tracing ??= context.tracing.start({ screenshots: true, snapshots: true }).catch((e) => console.log(`Trace: ${e.message}`));
         try {
           lastWalletBody = JSON.parse(body);
         } catch {
@@ -138,7 +180,7 @@ async function main(): Promise<void> {
     const shots: string[] = [];
     for (const [p, n] of pages) {
       const file = `shots/${String(no).padStart(3, '0')}-page${n}.png`;
-      await p.screenshot({ path: path.join(dir, file) }).then(() => shots.push(file)).catch(() => undefined);
+      await p.screenshot({ path: path.join(dir, file), timeout: 10_000 }).then(() => shots.push(file)).catch(() => undefined);
     }
     log('marks.jsonl', { kind: 'mark', no, text, shots, urls: [...pages].map(([p, n]) => ({ page: n, url: p.url() })), wallet: lastWalletBody });
     console.log(`  [${ts().t}s] mark ${no} saved (${shots.length} screenshots)`);
@@ -155,13 +197,32 @@ async function main(): Promise<void> {
     finishing = true;
     rl.close();
     console.log('Saving...');
-    await context.tracing.stop({ path: path.join(dir, 'trace.zip') }).catch((e) => console.log(`Trace: ${e.message}`));
+    if (lastWallet) {
+      // The wallet answered, so this is a working login: the bot can use it.
+      await context
+        .storageState()
+        .then((state) => {
+          fs.mkdirSync(path.dirname(auth), { recursive: true });
+          fs.writeFileSync(auth, JSON.stringify(state, null, 2));
+          console.log('Login saved for the bot.');
+        })
+        .catch(() => undefined);
+    }
+    if (tracing) {
+      await tracing;
+      await context.tracing.stop({ path: path.join(dir, 'trace.zip') }).catch((e) => console.log(`Trace: ${e.message}`));
+    }
     await browser.close().catch(() => undefined);
     await Promise.all([...writers.values()].map((w) => new Promise((res) => w.end(res))));
     fs.writeFileSync(
       path.join(dir, 'summary.json'),
       JSON.stringify({ site: site.id, label, started: new Date(t0).toISOString(), seconds: Math.round((Date.now() - t0) / 1000), marks: markNo, responses, wsFrames: frames }, null, 2),
     );
+    try {
+      fs.writeFileSync(path.join(dir, 'report.md'), analyzeRecording(dir));
+    } catch (e) {
+      console.log(`Report: ${(e as Error).message}`);
+    }
     console.log(`Done: ${markNo} marks, ${responses} responses, ${frames} WebSocket frames.\n${dir}`);
     process.exit(0);
   };

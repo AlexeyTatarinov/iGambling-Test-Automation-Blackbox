@@ -1,0 +1,146 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { expect, test, type Browser } from '@playwright/test';
+import { runCheck } from '../../lib/bonus/engine';
+import { mockBonus, mockSiteConfig, startMockSite, type Defect, type MockState } from '../../lib/bonus/mock-site';
+import type { BonusProfile } from '../../lib/bonus/profile';
+import type { BonusRequest, CheckReport, Mode } from '../../lib/bonus/types';
+import { WebDriver } from '../../lib/bonus/web-driver';
+
+/** The whole check in a real browser against the made-up casino: a good bonus passes, each planted defect is named. */
+test.describe.configure({ mode: 'parallel' });
+
+const PROFILE = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'config', 'bonus-profiles.json'), 'utf8'))[0] as BonusProfile;
+const REQ: BonusRequest = {
+  site: 'demo-casino-co', name: 'Giros de Bienvenida', kind: 'freespins', source: { type: 'manual' }, game: 'sweet-demo',
+  spins: 5, spinValue: 500, winningsTo: 'bonus', wager: 30,
+};
+const MONEY: BonusRequest = { site: REQ.site, name: 'Bono Extra', kind: 'money', source: { type: 'manual' }, amount: 1000, wager: 10 };
+const moneyBonus = (over = {}) => mockBonus({ name: 'Bono Extra', type: 'money', amount: 1000, wager: 10, spins: undefined, spinValue: undefined, game: undefined, ...over });
+
+interface Options {
+  mode?: Mode;
+  signal?: AbortSignal;
+  onStage?: (s: string) => void;
+}
+
+async function check(browser: Browser, req: BonusRequest, site: Partial<Omit<MockState, 'defects'>> & { defects?: Defect[] }, o: Options = {}): Promise<CheckReport & { state: MockState }> {
+  const mock = await startMockSite(site);
+  const context = await browser.newContext({ viewport: { width: 800, height: 860 } });
+  try {
+    const driver = new WebDriver(context, mockSiteConfig(mock.url), PROFILE, test.info().outputDir, 4000);
+    await driver.open();
+    const report = await runCheck(driver, req, { mode: 'bets', currency: 'COP', lang: 'es', pollMs: 100, settleMs: 1500, arriveMs: 800, bets: 3, ...o });
+    return { ...report, state: mock.state };
+  } finally {
+    await context.close();
+    await mock.close();
+  }
+}
+const bugs = (r: CheckReport) => r.findings.filter((f) => f.level === 'bug').map((f) => f.text).join('\n');
+
+test('a correct free spins bonus passes and is removed afterwards', async ({ browser }) => {
+  const r = await check(browser, REQ, {});
+  expect(r.findings.filter((f) => f.level !== 'ok')).toEqual([]);
+  expect(r).toMatchObject({ verdict: 'passed', cleanup: 'clean', after: { real: 0, bonus: 0 } });
+  expect(r.state.betCount).toBe(3);
+});
+
+const DEFECTS: [Defect, RegExp][] = [
+  ['wager-multiplier', /вейджер 140000, а должен быть 4000 × 30/],
+  ['progress-stuck', /отыгрыш сломан на ставке 1/],
+  ['counter-stuck', /спин 1: осталось 5/],
+  ['winnings-to-real', /на бонусный счёт пришло 0, а должно 4000[\s\S]*реальный счёт изменился на 4000/],
+  ['spin-value', /номинал спина 200, а в заявке 500/],
+];
+for (const [defect, expected] of DEFECTS) {
+  test(`reports a planted defect: ${defect}`, async ({ browser }) => {
+    const r = await check(browser, REQ, { defects: [defect] });
+    expect(r.verdict).toBe('bonus-bug');
+    expect(bugs(r)).toMatch(expected);
+    expect(r.cleanup).toBe('clean');
+  });
+}
+
+test('a wrong card text is a text bug, not a bonus bug', async ({ browser }) => {
+  const r = await check(browser, REQ, { defects: ['card-text'] });
+  expect(r.verdict).toBe('text-bug');
+});
+
+test('a bonus without wagering closes itself: the clean-up does not fail', async ({ browser }) => {
+  const r = await check(browser, { ...REQ, wager: 0, winningsTo: 'real', maxWin: 3000 }, { real: 700, bonuses: [mockBonus({ wager: 0, maxWin: 3000 })] });
+  expect(bugs(r)).toBe('');
+  expect(r).toMatchObject({ verdict: 'passed', cleanup: 'clean', before: { real: 700 }, after: { real: 3700 } });
+});
+
+test('nothing won: partial, no false bug', async ({ browser }) => {
+  const r = await check(browser, REQ, { wins: [0] });
+  expect(r).toMatchObject({ verdict: 'partial', cleanup: 'clean' });
+  expect(r.reason).toContain('ничего не выиграли');
+});
+
+test('real money on the account is never bet', async ({ browser }) => {
+  const r = await check(browser, REQ, { real: 5000 });
+  expect(r.verdict).toBe('partial');
+  expect(r.reason).toContain('реальные деньги');
+  expect(r.state).toMatchObject({ real: 5000, betCount: 0 });
+});
+
+test('stops when a free spin takes real money', async ({ browser }) => {
+  const r = await check(browser, REQ, { real: 5000, defects: ['real-debited'] });
+  expect(bugs(r)).toContain('списаны реальные деньги');
+  expect(r.state.real).toBe(4500);
+});
+
+test('does not press spin when the game shows no free spins', async ({ browser }) => {
+  const r = await check(browser, REQ, { real: 5000, defects: ['no-free-spins-mode'] });
+  expect(r.verdict).toBe('not-verified');
+  expect(r.state.bonuses[0].won ?? 0).toBe(0);
+});
+
+test('bonus money: credited, wagering counted; small balance is not a bug', async ({ browser }) => {
+  const r = await check(browser, MONEY, { bonuses: [moneyBonus()] });
+  expect(bugs(r)).toBe('');
+  expect(r.verdict).toBe('passed');
+  const small = await check(browser, { ...MONEY, amount: 50 }, { bonuses: [moneyBonus({ amount: 50 })] });
+  expect(small.verdict).toBe('partial');
+  expect(small.reason).toContain('не хватает');
+});
+
+test('modes: "read" touches nothing, "spins" places no bets', async ({ browser }) => {
+  const read = await check(browser, REQ, {}, { mode: 'read' });
+  expect(read).toMatchObject({ verdict: 'partial', cleanup: 'not-needed' });
+  expect(read.state.bonuses[0].state).toBe('AVAILABLE');
+  const spins = await check(browser, REQ, {}, { mode: 'spins' });
+  expect(spins.verdict).toBe('partial');
+  expect(spins.state.betCount).toBe(0);
+});
+
+test('promo code: accepted, or the site refusal is quoted', async ({ browser }) => {
+  const promo = (code: string): BonusRequest => ({ ...REQ, name: 'Bono DEMO10', source: { type: 'promocode', code } });
+  expect((await check(browser, promo('DEMO10'), { bonuses: [] })).verdict).toBe('passed');
+  const no = await check(browser, promo('WRONG'), { bonuses: [] });
+  expect(no.verdict).toBe('not-verified');
+  expect(no.reason).toContain('El código no existe');
+});
+
+test('missing bonus, foreign active bonus, blocked cancel', async ({ browser }) => {
+  const missing = await check(browser, { ...REQ, name: 'Otro' }, {});
+  expect(missing.reason).toContain('не пришёл');
+  const foreign = await check(browser, REQ, { bonuses: [mockBonus({ id: 'x', name: 'Viejo', state: 'ACTIVE' }), mockBonus()] });
+  expect(foreign).toMatchObject({ verdict: 'not-verified', cleanup: 'not-needed' });
+  expect((await check(browser, REQ, { defects: ['cancel-blocked'] })).cleanup).toBe('failed');
+});
+
+test('keeps the bonus for a person to look at when asked', async ({ browser }) => {
+  const r = await check(browser, { ...REQ, keepOnBug: true }, { defects: ['wager-multiplier'] });
+  expect(r.cleanup).toBe('kept');
+  expect(r.state.bonuses[0].state).toBe('ACTIVE');
+});
+
+test('cancelled in the middle: stops and still cleans up', async ({ browser }) => {
+  const abort = new AbortController();
+  const r = await check(browser, REQ, {}, { signal: abort.signal, onStage: (s) => s === 'кручу фриспины' && abort.abort() });
+  expect(r).toMatchObject({ verdict: 'stopped', cleanup: 'clean' });
+  expect(r.state.bonuses[0].state).toBe('CLOSED');
+});
