@@ -9,10 +9,12 @@ const WAGER_WORD = String.raw`(?:rollover|wager(?:ing)?|requisitos? de apuesta|r
 const PATTERNS = {
   spins: [new RegExp(String.raw`${N}\s*(?:giros|tiradas|rodadas|free ?spins|spins)`, 'gi')],
   wager: [
-    new RegExp(String.raw`${WAGER_WORD}[^.\n\d]{0,40}?x\s*${N}`, 'gi'),
+    new RegExp(String.raw`${WAGER_WORD}[^.\n\d]{0,40}?[x×]\s*${N}`, 'gi'),
     new RegExp(String.raw`${WAGER_WORD}[^.\n\d]{0,40}?${N}\s*(?:x\b|veces|vezes|times)`, 'gi'),
     new RegExp(String.raw`(?:\bx\s*${N}|\b${N}\s*x)\s*(?:de\s+)?${WAGER_WORD}`, 'gi'),
   ],
+  percent: [new RegExp(String.raw`${N}\s*%`, 'g')],
+  maxBonus: [new RegExp(String.raw`(?:max(?:imum)?\.? bonus|bono m[aá]ximo|m[aá]ximo de bono|b[oôó]nus m[aá]ximo)[^.\d]{0,30}?${N}`, 'gi')],
   maxWin: [new RegExp(String.raw`(?:ganancia m[aá]xima|m[aá]ximo de ganancia|ganho m[aá]ximo|max(?:imum)?\.? win(?:nings)?)[^.\n\d]{0,30}?${N}`, 'gi')],
 };
 
@@ -49,6 +51,8 @@ export function compareCardText(text: string, req: BonusRequest, lang: Lang): Fi
   };
   check('спинов', req.spins, PATTERNS.spins);
   check('вейджер', req.wager, PATTERNS.wager);
+  check('процент', req.percent, PATTERNS.percent);
+  check('макс. бонус', req.maxBonus, PATTERNS.maxBonus);
   check('макс. выигрыш', req.maxWin, PATTERNS.maxWin);
   // The bonus name is written by CRM and may be in any language.
   const lines = text.split('\n').map((l) => l.trim()).filter((l) => l && l !== req.name);

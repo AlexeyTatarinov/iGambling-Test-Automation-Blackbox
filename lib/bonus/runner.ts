@@ -6,7 +6,7 @@ import { authFile, getSite, proxyFor, type Site } from '../../config/sites';
 import { readEnvFile } from '../store';
 import { DATA } from '../paths';
 import { cleanUp, runCheck, type EngineOptions } from './engine';
-import { finishCheck, getAccount, markSeen, seenInstances, updateAccount, type Account, type Check } from './pool';
+import { finishCheck, getAccount, LOOKING, markSeen, seenInstances, updateAccount, type Account, type Check } from './pool';
 import { getProfile, type BonusProfile } from './profile';
 import { Stop, type CheckReport, type Mode } from './types';
 import { WebDriver } from './web-driver';
@@ -124,7 +124,7 @@ export async function refreshAccount(id: string, clean: boolean, o: RunOptions =
   if (!account) return { ok: false, message: `нет аккаунта «${id}»` };
   if (account.status === 'busy' || account.status === 'out') return { ok: false, message: 'аккаунт сейчас занят или выведен' };
   const back = account.status;
-  updateAccount(id, { status: 'busy' });
+  updateAccount(id, { status: 'busy', note: clean ? 'уборка' : LOOKING });
   const dir = path.join(DATA, 'bonus', 'accounts');
   fs.mkdirSync(dir, { recursive: true });
   let browser: Browser | undefined;
@@ -138,7 +138,7 @@ export async function refreshAccount(id: string, clean: boolean, o: RunOptions =
     updateAccount(id, { status, hasRealMoney: wallet.real > 0, until: status === 'free' ? undefined : account.until, note: status === 'free' ? '' : account.note });
     return { ok: cleaned !== false, message: cleaned === false ? 'бонус не удалось отменить' : `реальных денег: ${wallet.real}` };
   } catch (e) {
-    updateAccount(id, { status: back });
+    updateAccount(id, { status: back, note: account.note });
     return { ok: false, message: (e as Error).message.split('\n')[0].slice(0, 200) };
   } finally {
     await browser?.close().catch(() => {});

@@ -51,7 +51,7 @@ export function poolText(accounts: Account[]): string {
   const lines = accounts.map((a) => {
     const money = a.hasRealMoney ? ', есть реальные деньги — обнулите в бэк-офисе' : '';
     const until = a.until ? ` до ${a.until.slice(11, 16)} UTC` : '';
-    return `• ${a.id} (${a.site}): ${STATUS[a.status]}${until}${money}${a.note ? ` — ${a.note}` : ''}`;
+    return `• ${a.id}${a.playerId ? `, ID ${a.playerId}` : ''} (${a.site}): ${STATUS[a.status]}${until}${money}${a.note ? ` — ${a.note}` : ''}`;
   });
   const dirty = accounts.filter((a) => a.hasRealMoney).length;
   if (dirty * 2 > accounts.length) lines.push('', `⚠️ Реальные деньги на ${dirty} из ${accounts.length} аккаунтов: отыгрыш скоро будет не на чем проверять.`);

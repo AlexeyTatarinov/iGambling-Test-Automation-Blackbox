@@ -5,7 +5,8 @@
  *   npm run bonus -- template                       empty request
  *   npm run bonus -- check request.txt [--show]     one real check, right now
  *   npm run bonus -- accounts                       the pool
- *   npm run bonus -- add <account> <site>           add a test account (then: npm run login -- <site> --account=<account>)
+ *   npm run bonus -- add <account> <site> [player ID]   add a test account (then: npm run login -- <site> --account=<account>)
+ *   npm run bonus -- id <account> <player ID>       the player's number on the site, needed to credit deposits
  *   npm run bonus -- set <account> free|out         mark an account by hand
  *   npm run bonus -- refresh <account>              re-read real money after clearing it in the back office
  *   npm run bonus -- clean <account>                cancel leftover bonuses
@@ -48,7 +49,7 @@ async function demo(): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  const [command, a, b] = args;
+  const [command, a, b, c] = args;
   if (command === 'demo') return demo();
 
   const pool = await import('../lib/bonus/pool');
@@ -64,9 +65,13 @@ async function main(): Promise<void> {
     case 'accounts':
       return console.log(poolText(pool.listAccounts()));
     case 'add':
-      if (!a || !b) throw new Error('npm run bonus -- add <account> <site>');
-      pool.addAccount(a, getSite(b).id);
+      if (!a || !b) throw new Error('npm run bonus -- add <account> <site> [player ID]');
+      pool.addAccount(a, getSite(b).id, c);
       return console.log(`Добавлен. Теперь войдите: npm run login -- ${b} --account=${a}`);
+    case 'id':
+      if (!a || !b) throw new Error('npm run bonus -- id <account> <player ID>');
+      pool.updateAccount(a, { playerId: b });
+      return console.log(poolText(pool.listAccounts()));
     case 'set':
       if (b !== 'free' && b !== 'out') throw new Error('npm run bonus -- set <account> free|out');
       pool.updateAccount(a, { status: b, until: undefined, note: '' });
@@ -78,7 +83,7 @@ async function main(): Promise<void> {
     case 'check': {
       const parsed = parseRequest(fs.readFileSync(a, 'utf8').replace(/^\uFEFF/, ''), SITES.map((s) => s.id));
       if (!parsed.request) throw new Error(`Заявка с ошибками:\n- ${parsed.errors.join('\n- ')}\n\n${parsed.template}`);
-      const account = pool.chooseAccount(parsed.request, pool.listAccounts());
+      const account = pool.chooseAccount(parsed.request, pool.accountsFor());
       if (!account) throw new Error(`Нет подходящего свободного аккаунта.\n${poolText(pool.listAccounts())}`);
       const check = pool.startNow(parsed.request, account.id);
       console.log(`Проверка №${check.id}, аккаунт ${account.id}, режим ${currentMode()}`);
@@ -88,7 +93,7 @@ async function main(): Promise<void> {
       return console.log(`\n${reportText(check, report)}`);
     }
     default:
-      console.log('Команды: demo, template, check <файл>, accounts, add, set, refresh, clean');
+      console.log('Команды: demo, template, check <файл>, accounts, add, id, set, refresh, clean');
   }
 }
 

@@ -25,10 +25,13 @@ interface Options {
   onStage?: (s: string) => void;
   /** Folder for the pictures when one test runs two checks. */
   dir?: string;
+  /** Deposit a person has credited before the check. */
+  credit?: number;
 }
 
-async function check(browser: Browser, req: BonusRequest, site: Partial<Omit<MockState, 'defects'>> & { defects?: Defect[] }, { dir = '', ...o }: Options = {}): Promise<CheckReport & { state: MockState }> {
+async function check(browser: Browser, req: BonusRequest, site: Partial<Omit<MockState, 'defects'>> & { defects?: Defect[] }, { dir = '', credit, ...o }: Options = {}): Promise<CheckReport & { state: MockState }> {
   const mock = await startMockSite(site);
+  if (credit) mock.credit(credit);
   const context = await browser.newContext({ viewport: { width: 800, height: 860 } });
   try {
     const driver = new WebDriver(context, mockSiteConfig(mock.url), PROFILE, test.info().outputPath(dir), 4000);
@@ -52,7 +55,7 @@ test('a correct free spins bonus passes and is removed afterwards', async ({ bro
 
 const DEFECTS: [Defect, RegExp][] = [
   ['wager-multiplier', /вейджер 140000, а должен быть 4000 × 30/],
-  ['progress-stuck', /отыгрыш сломан на ставке 1/],
+  ['progress-stuck', /отыгрыш сломан: ставок сделано 3, прогресс 0, а должен быть 300/],
   ['counter-stuck', /спин 1: осталось 5/],
   ['winnings-to-real', /на бонусный счёт пришло 0, а должно 4000[\s\S]*реальный счёт изменился на 4000/],
   ['spin-value', /номинал спина 200, а в заявке 500/],
@@ -155,6 +158,39 @@ test('bonus money: credited, wagering counted; small balance is not a bug', asyn
   const small = await check(browser, { ...MONEY, amount: 50 }, { bonuses: [moneyBonus({ amount: 50 })] });
   expect(small.verdict).toBe('partial');
   expect(small.reason).toContain('не хватает');
+});
+
+const DEPOSIT: BonusRequest = { site: REQ.site, name: 'Bono Depósito', kind: 'money', source: { type: 'deposit', account: 'co-1' }, deposit: 700, percent: 150, amount: 1050, wager: 35 };
+const depositBonus = (over = {}) => mockBonus({ name: 'Bono Depósito', type: 'money', state: 'ACTIVE', percent: 150, wager: 35, spins: undefined, spinValue: undefined, game: undefined, ...over });
+
+test('deposit bonus: credited, wagered with real money first, progress arrives late', async ({ browser }) => {
+  const r = await check(browser, DEPOSIT, { bonuses: [depositBonus()], lagMs: 2500 }, { credit: 700 });
+  expect(bugs(r)).toBe('');
+  expect(r).toMatchObject({ verdict: 'passed', cleanup: 'clean' });
+  expect(r.findings.map((f) => f.text).join()).toMatch(/бонус 1050 начислен[\s\S]*36750 = 1050 × 35[\s\S]*подтверждено ставок — 3[\s\S]*осталось 550 реальных/);
+});
+
+test('deposit bonus played to the end: the rest is written off and the site closes it', async ({ browser }) => {
+  const r = await check(browser, { ...DEPOSIT, deposit: 70, amount: 105 }, { bonuses: [depositBonus()], lagMs: 1500 }, { credit: 70 });
+  expect(bugs(r)).toBe('');
+  expect(r).toMatchObject({ verdict: 'passed', cleanup: 'clean', after: { real: 0, bonus: 0 } });
+  expect(r.findings.map((f) => f.text).join()).toMatch(/остаток 75 меньше ставки[\s\S]*сам закрыл бонус/);
+});
+
+test('deposit bonus: no money, wrong bonus, money that is not for the check', async ({ browser }) => {
+  const [none, wrong, extra, look] = await Promise.all([
+    check(browser, DEPOSIT, { bonuses: [depositBonus()] }, { dir: 'none' }),
+    check(browser, DEPOSIT, { bonuses: [depositBonus()], defects: ['deposit-bonus'] }, { dir: 'wrong', credit: 700 }),
+    check(browser, DEPOSIT, { bonuses: [depositBonus()], real: 300 }, { dir: 'extra', credit: 700 }),
+    check(browser, DEPOSIT, { bonuses: [depositBonus()] }, { dir: 'look', credit: 700, mode: 'read' }),
+  ]);
+  expect(none).toMatchObject({ unfunded: true, verdict: 'not-verified', cleanup: 'not-needed' });
+  expect(bugs(wrong)).toContain('начислен бонус 525, а должен быть 1050');
+  expect(extra.reason).toContain('Чужие деньги бот не ставит');
+  expect(extra.state).toMatchObject({ real: 1000, betCount: 0 });
+  // Looking places no bets and leaves the bonus alone.
+  expect(look).toMatchObject({ verdict: 'partial', cleanup: 'not-needed', state: { betCount: 0, real: 700 } });
+  expect(look.state.bonuses[0].state).toBe('ACTIVE');
 });
 
 test('modes: "read" touches nothing, "spins" places no bets', async ({ browser }) => {

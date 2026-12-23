@@ -7,7 +7,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Site } from '../../config/sites';
 
-export type Defect = 'wager-multiplier' | 'progress-stuck' | 'counter-stuck' | 'winnings-to-real' | 'card-text' | 'spin-value' | 'real-debited' | 'cancel-blocked' | 'no-free-spins-mode';
+export type Defect = 'wager-multiplier' | 'progress-stuck' | 'counter-stuck' | 'winnings-to-real' | 'card-text' | 'spin-value' | 'real-debited' | 'cancel-blocked' | 'deposit-bonus' | 'no-free-spins-mode';
 
 export interface MockBonus {
   id: string;
@@ -23,6 +23,8 @@ export interface MockBonus {
   spinsLeft?: number;
   spinValue?: number;
   amount?: number;
+  /** Credited by the site for a deposit: percent of it. */
+  percent?: number;
   wager: number;
   maxWin?: number;
   wagerTarget?: number;
@@ -38,6 +40,8 @@ export interface MockState {
   /** Win of each free spin in turn. */
   wins: number[];
   betCount: number;
+  /** How far the wagering progress and the end of a bonus lag behind the bets, like on the real site. */
+  lagMs: number;
 }
 
 export const mockBonus = (over: Partial<MockBonus> = {}): MockBonus => ({
@@ -52,8 +56,8 @@ export const mockBonus = (over: Partial<MockBonus> = {}): MockBonus => ({
   ...over,
 });
 
-export async function startMockSite(over: Partial<Omit<MockState, 'defects'>> & { defects?: Defect[] } = {}): Promise<{ url: string; state: MockState; close: () => Promise<void> }> {
-  const state: MockState = { real: 0, bonus: 0, bonuses: [mockBonus()], wins: [0, 1000, 0, 2500, 500], betCount: 0, ...over, defects: new Set(over.defects) };
+export async function startMockSite(over: Partial<Omit<MockState, 'defects'>> & { defects?: Defect[] } = {}): Promise<{ url: string; state: MockState; /** A person credits a deposit in the back office. */ credit: (amount: number) => void; close: () => Promise<void> }> {
+  const state: MockState = { real: 0, bonus: 0, bonuses: [mockBonus()], wins: [0, 1000, 0, 2500, 500], betCount: 0, lagMs: 0, ...over, defects: new Set(over.defects) };
   const bad = (d: Defect) => state.defects.has(d);
   const active = () => state.bonuses.find((b) => b.state === 'ACTIVE');
 
@@ -117,7 +121,13 @@ export async function startMockSite(over: Partial<Omit<MockState, 'defects'>> & 
       if (state[account] < bet) return { type: 'error' };
       state[account] += win - bet;
       const b = active();
-      if (b?.wagerTarget && !bad('progress-stuck')) b.progress = (b.progress ?? 0) + bet;
+      const later = (fn: () => void) => (state.lagMs ? void setTimeout(fn, state.lagMs) : fn());
+      if (b?.wagerTarget && !bad('progress-stuck')) later(() => (b.progress = (b.progress ?? 0) + bet));
+      // Less than any bet is left of a deposit bonus: written off at once, the bonus closes later.
+      if (b?.percent && state.real + state.bonus < bet) {
+        state.real = state.bonus = 0;
+        later(() => (b.state = 'CLOSED'));
+      }
       return { type: 'result', round: { stake: bet, payout: win } };
     },
   };
@@ -177,6 +187,14 @@ export async function startMockSite(over: Partial<Omit<MockState, 'defects'>> & 
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     state,
+    credit: (amount) => {
+      state.real += amount;
+      const b = active();
+      if (!b?.percent) return;
+      b.amount = (amount * (bad('deposit-bonus') ? b.percent / 2 : b.percent)) / 100;
+      state.bonus += b.amount;
+      Object.assign(b, { wagerTarget: b.amount * (bad('wager-multiplier') ? b.wager + 5 : b.wager), progress: 0 });
+    },
     close: () => new Promise((r) => (server.closeAllConnections(), server.close(() => r()))),
   };
 }

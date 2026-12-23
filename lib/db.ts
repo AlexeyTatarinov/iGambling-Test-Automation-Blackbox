@@ -140,7 +140,7 @@ const MIGRATIONS: string[] = [
     id INTEGER PRIMARY KEY,
     site TEXT NOT NULL,
     account TEXT,
-    status TEXT NOT NULL,               -- draft | queued | running | done
+    status TEXT NOT NULL,               -- draft | funding (waits for a deposit, since started_at) | queued | running | done
     request TEXT NOT NULL,              -- JSON
     verdict TEXT,
     report TEXT,                        -- JSON
@@ -156,6 +156,10 @@ const MIGRATIONS: string[] = [
     check_id INTEGER NOT NULL,
     PRIMARY KEY (account, instance_id)
   );
+  `,
+  `
+  -- The player's number on the site: a person credits a deposit in the CRM by it.
+  ALTER TABLE bonus_accounts ADD COLUMN player_id TEXT NOT NULL DEFAULT '';
   `,
 ];
 

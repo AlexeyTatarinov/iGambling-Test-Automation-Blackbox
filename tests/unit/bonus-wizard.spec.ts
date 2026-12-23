@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { findValue } from '../../lib/bonus/recording';
 import { Wizard } from '../../lib/bonus/wizard';
 
-const wizard = (sites = ['a', 'b']) => new Wizard({ sites, accounts: (s) => [`${s}-1`], games: () => ['sweet-demo'] });
+const wizard = (sites = ['a', 'b']) => new Wizard({ sites, accounts: (s) => [{ id: `${s}-1`, playerId: '700100' }], games: () => ['sweet-demo'] });
 /** Answers question after question, checking that the expected one is asked. */
 function talk(w: Wizard, dialogue: [key: string, answer: string][]): void {
   for (const [key, answer] of dialogue) {
@@ -12,7 +12,7 @@ function talk(w: Wizard, dialogue: [key: string, answer: string][]): void {
 }
 
 const SPINS: [string, string][] = [
-  ['kind', 'Фриспины'], ['site', 'a'], ['nodeId', '4242'], ['name', 'Giros'], ['how', 'Выдан вручную'], ['account', 'a-1'],
+  ['kind', 'Фриспины'], ['site', 'a'], ['nodeId', '4242'], ['name', 'Giros'], ['how', 'Выдан вручную'], ['account', '700100'],
   ['game', 'sweet-demo'], ['spins', '10'], ['spinValue', '500'], ['wager', '35'], ['maxWin', 'Нет'],
 ];
 
@@ -28,7 +28,7 @@ test('free spins: asks what is needed and builds the request', () => {
 
 test('other types ask other questions; one site is not asked about', () => {
   const w = wizard(['a']);
-  talk(w, [['kind', 'Бонус к депозиту'], ['nodeId', '7'], ['name', 'Пропустить'], ['how', 'Промокод'], ['code', 'ABC'], ['amount', '10.000'], ['wager', '20']]);
+  talk(w, [['kind', 'Бонусные деньги'], ['nodeId', '7'], ['name', 'Пропустить'], ['how', 'Промокод'], ['code', 'ABC'], ['amount', '10.000'], ['wager', '20']]);
   expect(w.result().request).toMatchObject({ kind: 'money', amount: 10000, wager: 20, source: { type: 'promocode', code: 'ABC' } });
   const coins = wizard(['a']);
   talk(coins, [['kind', 'Коины'], ['nodeId', '7'], ['name', 'Monedas'], ['how', 'Акция на сайте'], ['amount', '50']]);
@@ -36,6 +36,17 @@ test('other types ask other questions; one site is not asked about', () => {
   const freebet = wizard(['a']);
   talk(freebet, [['kind', 'Фрибет'], ['nodeId', '7'], ['name', 'Apuesta'], ['how', 'Выдан вручную'], ['account', 'На все аккаунты'], ['amount', '50'], ['wager', 'Без вейджера']]);
   expect(freebet.result().request).toMatchObject({ kind: 'freebet', source: { type: 'manual' } });
+});
+
+test('deposit bonus: asks for the account, the bonus and whether the money is there', () => {
+  const w = wizard(['a']);
+  talk(w, [['kind', 'Бонус к депозиту'], ['nodeId', '914'], ['name', 'Пропустить']]);
+  expect(w.answer('999')).toContain('нет');
+  talk(w, [['depositTo', '700100'], ['deposit', '7 000'], ['percent', '150'], ['maxBonus', '10.000'], ['wager', '35'], ['funded', 'Ещё нет']]);
+  expect(w.result()).toMatchObject({ errors: [], request: { kind: 'money', source: { type: 'deposit', account: 'a-1' }, deposit: 7000, percent: 150, amount: 10000, wager: 35, funded: false } });
+  w.reopen('maxBonus');
+  talk(w, [['maxBonus', 'Нет']]);
+  expect(w.result().request).toMatchObject({ amount: 10500 });
 });
 
 test('a wrong answer is explained and asked again', () => {

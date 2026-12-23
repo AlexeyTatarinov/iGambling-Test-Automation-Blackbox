@@ -10,11 +10,18 @@ export interface BonusRequest {
   /** ID of the promotion node in the CRM. */
   nodeId?: string;
   kind: BonusKind;
-  source: { type: 'manual'; /** Missing = given to every account of the pool. */ account?: string } | { type: 'promocode'; code: string } | { type: 'promotion' };
+  source: { type: 'manual'; /** Missing = given to every account of the pool. */ account?: string } | { type: 'promocode'; code: string } | { type: 'promotion' } | { type: 'deposit'; account: string };
   game?: string;
   spins?: number;
   spinValue?: number;
+  /** Bonus money; for a deposit bonus worked out from the next three. */
   amount?: number;
+  /** Real money a person credits in the CRM for this check. The bot never credits anything itself. */
+  deposit?: number;
+  percent?: number;
+  maxBonus?: number;
+  /** The author says the deposit is already there; the bot still looks. */
+  funded?: boolean;
   winningsTo?: 'bonus' | 'real';
   /** 0 = no wagering. */
   wager: number;
@@ -62,7 +69,7 @@ export interface Round {
  * How far the bot may go on a real site:
  *   read  — only looks: finds the bonus and compares its terms (default);
  *   spins — also claims, activates, plays free spins and cancels the bonus;
- *   bets  — also places a few minimum bets with bonus money.
+ *   bets  — also places a few minimum bets with bonus money, and with the deposit credited for the check.
  */
 export type Mode = 'read' | 'spins' | 'bets';
 
@@ -88,6 +95,8 @@ export interface CheckReport {
   verdict: Verdict;
   /** Why the check ended early. */
   reason?: string;
+  /** The deposit is not on the account yet: ask a person again instead of reporting. */
+  unfunded?: boolean;
   findings: Finding[];
   instanceId?: string;
   before?: Wallet;

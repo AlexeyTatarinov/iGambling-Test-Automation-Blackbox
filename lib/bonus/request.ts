@@ -12,6 +12,10 @@ const FIELDS: [key: string, label: string, aliases: RegExp][] = [
   ['spins', 'Спины', /^(спины|фриспины|spins)$/],
   ['spinValue', 'Номинал', /^(номинал|spin value)$/],
   ['amount', 'Сумма', /^(сумма|amount)$/],
+  ['deposit', 'Депозит', /^(депозит|deposit)$/],
+  ['percent', 'Процент', /^(процент|percent)$/],
+  ['maxBonus', 'Макс. бонус', /^(макс\.? бонус|максимальный бонус|max bonus)$/],
+  ['funded', 'Начислено', /^(начислено|funded)$/],
   ['winningsTo', 'Выигрыш', /^(выигрыш|winnings)$/],
   ['wager', 'Вейджер', /^(вейджер|wager)$/],
   ['maxWin', 'Макс. выигрыш', /^(макс\.? выигрыш|максимальный выигрыш|max win)$/],
@@ -58,7 +62,7 @@ export function parseRequest(text: string, sites: string[]): ParsedRequest {
     const v = required ? must(key) : raw[key];
     if (!v) return undefined;
     // "x35", "35x", "50.000 COP"
-    const m = /^[xх]?\s*(\d[\d.,\s]*?)\s*(?:[xх]|[a-z]{3}|r?\$)?$/i.exec(v);
+    const m = /^[xх]?\s*(\d[\d.,\s]*?)\s*(?:[xх%]|[a-z]{3}|r?\$)?$/i.exec(v);
     if (!m) {
       errors.push(`«${LABEL[key]}»: нужно число, а не «${v}»`);
       return undefined;
@@ -93,7 +97,8 @@ export function parseRequest(text: string, sites: string[]): ParsedRequest {
     source = m[1] && !/^(группа|всем|group)$/i.test(m[1]) ? { type: 'manual', account: m[1] } : { type: 'manual' };
   } else if ((m = /^(?:промокод|promo ?code)\s+(\S+)$/i.exec(sourceText))) source = { type: 'promocode', code: m[1] };
   else if (/^(акция|promotion)$/i.test(sourceText)) source = { type: 'promotion' };
-  else if (sourceText) errors.push('«Получение»: «вручную <аккаунт>», «вручную группа», «промокод <код>» или «акция»');
+  else if ((m = /^(?:депозит|deposit)\s+(\S+)$/i.exec(sourceText))) source = { type: 'deposit', account: m[1] };
+  else if (sourceText) errors.push('«Получение»: «вручную <аккаунт>», «вручную группа», «промокод <код>», «акция» или «депозит <аккаунт>»');
 
   let winningsTo: BonusRequest['winningsTo'];
   if (raw.winningsTo) {
@@ -109,6 +114,13 @@ export function parseRequest(text: string, sites: string[]): ParsedRequest {
   if (spins !== undefined && (!Number.isInteger(spins) || spins < 1)) errors.push('«Спины»: целое число от 1');
   if (isSpins) must('game');
   if (isSpins && !raw.winningsTo) must('winningsTo');
+  const byDeposit = source?.type === 'deposit';
+  if (byDeposit && kind && kind !== 'money') errors.push('«Получение»: депозит бывает только у бонуса к депозиту');
+  if (byDeposit && raw.amount) errors.push('«Сумма»: уберите, у бонуса к депозиту она считается из депозита и процента');
+  const deposit = num('deposit', byDeposit);
+  const percent = num('percent', byDeposit);
+  const maxBonus = num('maxBonus');
+  if (byDeposit && (deposit === 0 || percent === 0)) errors.push('«Депозит» и «Процент» должны быть больше нуля');
   const request = {
     site,
     name: raw.name ?? '',
@@ -118,7 +130,11 @@ export function parseRequest(text: string, sites: string[]): ParsedRequest {
     game: raw.game,
     spins,
     spinValue: num('spinValue'),
-    amount: num('amount', kind === 'money'),
+    amount: byDeposit ? Math.round(Math.min(((deposit ?? 0) * (percent ?? 0)) / 100, maxBonus ?? Infinity) * 100) / 100 : num('amount', kind === 'money'),
+    deposit,
+    percent,
+    maxBonus,
+    funded: byDeposit ? /^(да|yes)$/i.test(raw.funded ?? '') : undefined,
     winningsTo,
     wager,
     maxWin: num('maxWin'),
@@ -129,7 +145,8 @@ export function parseRequest(text: string, sites: string[]): ParsedRequest {
   };
   if (winningsTo === 'real' && wager) errors.push('выигрыш на реальный счёт и вейджер вместе не бывают: исправьте одно из полей');
 
-  const shown = isSpins || !kind ? FIELDS : FIELDS.filter(([k]) => !['spins', 'spinValue'].includes(k) || raw[k]);
+  const extra = [...(isSpins || !kind ? [] : ['spins', 'spinValue']), ...(byDeposit ? ['amount'] : ['deposit', 'percent', 'maxBonus', 'funded'])];
+  const shown = FIELDS.filter(([k]) => !extra.includes(k) || raw[k]);
   const template = ['/test', ...shown.map(([k, l]) => `${l}: ${raw[k] ?? ''}`.trimEnd())].join('\n');
   return { request: errors.length ? undefined : (request as BonusRequest), errors, template };
 }
@@ -156,6 +173,9 @@ export function emptyTemplate(site = ''): string {
 /** Whether the check has to place bets, so the account must hold no real money. */
 export const needsBets = (r: BonusRequest) => r.wager > 0 || r.kind === 'coins';
 
+/** The account a deposit has to be credited to; undefined = the bonus needs no deposit. */
+export const depositAccount = (r: BonusRequest) => (r.source.type === 'deposit' ? r.source.account : undefined);
+
 /** What to call the bonus in messages. */
 export const titleOf = (r: Pick<BonusRequest, 'name' | 'nodeId'>) => (r.name ? `«${r.name}»` : `ID ${r.nodeId}`);
 
@@ -170,13 +190,13 @@ export function fieldError(key: string, value: string, sites: string[]): string 
 export const joinFields = (values: Record<string, string>) => FIELDS.filter(([k]) => values[k]).map(([k, l]) => `${l}: ${values[k]}`).join('\n');
 
 export function describeRequest(r: BonusRequest): string {
-  const src = r.source.type === 'manual' ? `вручную, ${r.source.account ?? 'любой аккаунт пула'}` : r.source.type === 'promocode' ? `промокод ${r.source.code}` : 'акция';
+  const src = r.source.type === 'deposit' ? `депозит на аккаунт ${r.source.account}` : r.source.type === 'manual' ? `вручную, ${r.source.account ?? 'любой аккаунт пула'}` : r.source.type === 'promocode' ? `промокод ${r.source.code}` : 'акция';
   return [
     `${r.site}: ${titleOf(r)}`,
     r.nodeId && r.name ? `ID ноды: ${r.nodeId}` : undefined,
     `Тип: ${kindLabel(r.kind)}; получение: ${src}`,
     r.spins ? `Спины: ${r.spins}${r.spinValue ? ` по ${r.spinValue}` : ''}, игра ${r.game}` : undefined,
-    r.amount ? `Сумма: ${r.amount}` : undefined,
+    r.deposit ? `Депозит: ${r.deposit}, бонус ${r.percent}%${r.maxBonus ? `, не больше ${r.maxBonus}` : ''}: должно прийти ${r.amount}` : r.amount ? `Сумма: ${r.amount}` : undefined,
     r.winningsTo ? `Выигрыш: на ${r.winningsTo === 'real' ? 'реальный' : 'бонусный'} счёт` : undefined,
     r.wager ? `Вейджер: x${r.wager}` : 'Без вейджера',
     r.maxWin ? `Макс. выигрыш: ${r.maxWin}` : undefined,

@@ -9,7 +9,7 @@ import type { BonusRequest } from './types';
 export interface WizardContext {
   sites: string[];
   /** Accounts of the pool by site. */
-  accounts: (site: string) => string[];
+  accounts: (site: string) => { id: string; playerId?: string }[];
   /** Games described in the site's profile. */
   games: (site: string) => string[];
 }
@@ -30,11 +30,18 @@ interface Step {
   closed?: boolean;
   when?: (v: Values) => boolean;
   check?: (text: string, v: Values, c: WizardContext) => string | undefined;
+  /** Turns an accepted typed answer into the value of the field. */
+  read?: (text: string, v: Values, c: WizardContext) => string;
 }
 
 const same = (...labels: string[]): Option[] => labels.map((l) => ({ label: l, value: l }));
 const skip: Option = { label: 'Пропустить', value: '' };
 const isSpins = (v: Values) => v.kind === 'фриспины';
+const byDeposit = (v: Values) => v.kind === 'бонус к депозиту';
+const accountOptions = (v: Values, c: WizardContext): Option[] => c.accounts(v.site).map((a) => ({ label: a.playerId ? `${a.id} (ID ${a.playerId})` : a.id, value: a.id }));
+/** An account by its name in the pool or by the player's number on the site. */
+const findAccount = (text: string, v: Values, c: WizardContext) => c.accounts(v.site).find((a) => a.playerId === text || a.id.toLowerCase() === text.toLowerCase())?.id;
+const knownAccount = (text: string, v: Values, c: WizardContext) => (findAccount(text, v, c) ? undefined : 'Такого аккаунта у бота нет: он заходит только в тестовые аккаунты из своего списка (/pool)');
 const byField = (key: string) => (text: string, _v: Values, c: WizardContext) => fieldError(key, text, c.sites);
 
 const STEPS: Step[] = [
@@ -45,6 +52,7 @@ const STEPS: Step[] = [
     options: () => [
       { label: 'Фриспины', value: 'фриспины' },
       { label: 'Бонус к депозиту', value: 'бонус к депозиту' },
+      { label: 'Бонусные деньги', value: 'деньги' },
       { label: 'Фрибет', value: 'фрибет' },
       { label: 'Коины', value: 'коины' },
     ],
@@ -62,27 +70,41 @@ const STEPS: Step[] = [
   {
     key: 'how',
     title: 'Как выдан',
-    ask: (v) => (v.kind === 'бонус к депозиту' ? 'Как игрок получит бонус? Депозит бот не делает, поэтому бонус надо выдать на аккаунт вручную или дать промокод без депозита.' : 'Как игрок получит бонус?'),
+    ask: () => 'Как игрок получит бонус?',
     options: () => [
       { label: 'Выдан вручную', value: 'вручную' },
       { label: 'Промокод', value: 'промокод' },
       { label: 'Акция на сайте', value: 'акция' },
     ],
     closed: true,
+    when: (v) => !byDeposit(v),
   },
   {
     key: 'account',
     title: 'Аккаунт',
-    ask: () => 'На какой тестовый аккаунт выдан?',
-    options: (v, c) => [{ label: 'На все аккаунты', value: 'группа' }, ...same(...c.accounts(v.site))],
-    closed: true,
-    when: (v) => v.how === 'вручную',
+    ask: () => 'На какой тестовый аккаунт выдан? Выберите или напишите ID игрока.',
+    options: (v, c) => [{ label: 'На все аккаунты', value: 'группа' }, ...accountOptions(v, c)],
+    when: (v) => !byDeposit(v) && v.how === 'вручную',
+    check: knownAccount,
+    read: (t, v, c) => findAccount(t, v, c)!,
   },
+  {
+    key: 'depositTo',
+    title: 'Аккаунт',
+    ask: () => 'На каком тестовом аккаунте проверяем? Выберите или напишите ID игрока.',
+    options: accountOptions,
+    when: byDeposit,
+    check: knownAccount,
+    read: (t, v, c) => findAccount(t, v, c)!,
+  },
+  { key: 'deposit', title: 'Депозит', ask: () => 'Какой депозит начисляем для проверки? Напишите сумму.', when: byDeposit, check: byField('deposit') },
+  { key: 'percent', title: 'Процент', ask: () => 'Какой процент бонуса от депозита?', options: () => same('50', '100', '150', '200'), when: byDeposit, check: byField('percent') },
+  { key: 'maxBonus', title: 'Макс. бонус', ask: () => 'Есть потолок бонуса? Напишите сумму.', options: () => [{ label: 'Нет', value: '' }], when: byDeposit, check: byField('maxBonus') },
   {
     key: 'code',
     title: 'Промокод',
     ask: () => 'Напишите промокод.',
-    when: (v) => v.how === 'промокод',
+    when: (v) => !byDeposit(v) && v.how === 'промокод',
     check: (t) => (/^\S+$/.test(t) ? undefined : 'Промокод пишется без пробелов'),
   },
   {
@@ -98,8 +120,8 @@ const STEPS: Step[] = [
   {
     key: 'amount',
     title: 'Сумма',
-    ask: (v) => (v.kind === 'бонус к депозиту' ? 'Сколько бонусных денег должно прийти на счёт?' : v.kind === 'фрибет' ? 'Сумма фрибета?' : 'Сколько коинов?'),
-    when: (v) => !isSpins(v),
+    ask: (v) => (v.kind === 'деньги' ? 'Сколько бонусных денег должно прийти на счёт?' : v.kind === 'фрибет' ? 'Сумма фрибета?' : 'Сколько коинов?'),
+    when: (v) => !isSpins(v) && !byDeposit(v),
     check: byField('amount'),
   },
   {
@@ -123,6 +145,17 @@ const STEPS: Step[] = [
     when: (v) => isSpins(v) && v.wager === 'нет',
   },
   { key: 'maxWin', title: 'Макс. выигрыш', ask: () => 'Есть потолок выигрыша? Напишите сумму.', options: () => [{ label: 'Нет', value: '' }], when: isSpins, check: byField('maxWin') },
+  {
+    key: 'funded',
+    title: 'Деньги начислены',
+    ask: () => 'Депозит уже начислен на этот аккаунт?',
+    options: () => [
+      { label: 'Да, начислен', value: 'да' },
+      { label: 'Ещё нет', value: 'нет' },
+    ],
+    closed: true,
+    when: byDeposit,
+  },
 ];
 
 export interface Question {
@@ -172,6 +205,8 @@ export class Wizard {
       if (!value) return 'Пустой ответ';
       const error = step.check?.(value, this.values, this.context);
       if (error) return error;
+      this.set(q.key, step.read?.(value, this.values, this.context) ?? value);
+      return undefined;
     }
     this.set(q.key, value);
     return undefined;
@@ -188,14 +223,14 @@ export class Wizard {
     this.touched = Date.now();
     this.answered.delete(key);
     // Accounts and games belong to a site.
-    if (key === 'site') for (const k of ['account', 'game']) this.answered.delete(k);
+    if (key === 'site') for (const k of ['account', 'depositTo', 'game']) this.answered.delete(k);
   }
 
   result(): { request?: BonusRequest; errors: string[] } {
     const active = new Set(this.steps().map((s) => s.key));
     const v = Object.fromEntries(Object.entries(this.values).filter(([k]) => active.has(k)));
-    const { how, account, code, ...fields } = v;
-    fields.source = how === 'вручную' ? `вручную ${account}` : how === 'промокод' ? `промокод ${code}` : 'акция';
+    const { how, account, depositTo, code, ...fields } = v;
+    fields.source = depositTo ? `депозит ${depositTo}` : how === 'вручную' ? `вручную ${account}` : how === 'промокод' ? `промокод ${code}` : 'акция';
     fields.wager ??= 'нет';
     if (isSpins(v)) fields.winningsTo ??= 'бонус';
     return parseRequest(joinFields(fields), this.context.sites);

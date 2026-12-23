@@ -1,7 +1,7 @@
 /**
  * Telegram bot of the bonus checker with its queue: npm run bonus:bot
  * Settings in .env: TELEGRAM_BOT_TOKEN, TELEGRAM_BONUS_CHATS, TELEGRAM_BONUS_USERS,
- * TELEGRAM_BONUS_ADMINS (ids, comma separated; /id in a chat shows them), BONUS_MODE.
+ * TELEGRAM_BONUS_ADMINS, TELEGRAM_BONUS_FUNDERS (ids, comma separated; /id in a chat shows them), BONUS_MODE.
  */
 import 'dotenv/config';
 import { currentMode } from '../lib/bonus/runner';

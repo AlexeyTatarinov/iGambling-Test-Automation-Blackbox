@@ -10,9 +10,10 @@ const CHAT = -100500;
 const AUTHOR = 11;
 const STRANGER = 22;
 const ADMIN = 33;
+const FUNDER = 44;
 
 test('request → button → check → report, with strangers kept out', async () => {
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bonus-bot-'));
   Object.assign(process.env, { DATA_DIR: dir, DB_FILE: path.join(dir, 'bot.db') });
   const { DB_FILE } = await import('../../lib/db');
@@ -43,9 +44,9 @@ test('request → button → check → report, with strangers kept out', async (
   await new Promise<void>((r) => telegram.listen(0, '127.0.0.1', r));
 
   const mock = await startMockSite();
-  const config = botConfig({ TELEGRAM_BOT_TOKEN: '1:SECRET', TELEGRAM_BONUS_CHATS: String(CHAT), TELEGRAM_BONUS_USERS: String(AUTHOR), TELEGRAM_BONUS_ADMINS: String(ADMIN), TELEGRAM_API: `http://127.0.0.1:${(telegram.address() as AddressInfo).port}` });
+  const config = botConfig({ TELEGRAM_BOT_TOKEN: '1:SECRET', TELEGRAM_BONUS_CHATS: String(CHAT), TELEGRAM_BONUS_USERS: String(AUTHOR), TELEGRAM_BONUS_ADMINS: String(ADMIN), TELEGRAM_BONUS_FUNDERS: String(FUNDER), TELEGRAM_API: `http://127.0.0.1:${(telegram.address() as AddressInfo).port}` });
   const bot = new BonusBot(config, { site: mockSiteConfig(mock.url), profile, mode: 'bets', timeoutMs: 4000, engine: { pollMs: 100, settleMs: 2000, bets: 2 } });
-  pool.addAccount('co-1', siteId);
+  pool.addAccount('co-1', siteId, '700100');
 
   const topic = (chat: number) => (chat === CHAT ? { is_topic_message: true, message_thread_id: 7 } : {});
   const say = (text: string, from = AUTHOR, chat = CHAT, replyTo?: number) => queue.push({ update_id: updateId++, message: { text, from: { id: from }, chat: { id: chat }, ...topic(chat), reply_to_message: replyTo && { message_id: replyTo } } });
@@ -100,7 +101,7 @@ test('request → button → check → report, with strangers kept out', async (
     say('4242', AUTHOR, AUTHOR);
     await tap(/называется на карточке/, 'Пропустить');
     await tap(/получит бонус/, 'Выдан вручную');
-    await tap(/тестовый аккаунт выдан/, 'co-1');
+    await tap(/тестовый аккаунт выдан/, 'co-1 (ID 700100)');
     await expectCall('sendMessage', /В какой игре/);
     say('Sweet Demo', AUTHOR, AUTHOR);
     await expectCall('sendMessage', /Сколько фриспинов/);
@@ -147,6 +148,37 @@ test('request → button → check → report, with strangers kept out', async (
     expect(mock.state.bonuses[0].state).toBe('CLOSED');
     say('/pool');
     await expectCall('sendMessage', /обнулите в бэк-офисе/);
+
+    // A deposit bonus: the bot calls the person who credits, does not take their word for it, then checks.
+    mock.state.real = 0;
+    mock.state.defects.clear();
+    mock.state.bonuses = [mockBonus({ id: 'dep', name: 'Bono Depósito', type: 'money', state: 'ACTIVE', percent: 150, wager: 35, spins: undefined, spinValue: undefined, game: undefined })];
+    const deposit = `/test\nСайт: ${siteId}\nБонус: Bono Depósito\nТип: деньги\nПолучение: депозит co-1\nДепозит: 700\nПроцент: 150\nВейджер: 35`;
+    say(deposit);
+    await tap(/Правильно понял[\s\S]*Bono Dep/, 'Запустить', CHAT);
+    await expectCall('sendMessage', /нужен депозит 700[\s\S]*ID игрока 700100[\s\S]*tg:\/\/user\?id=44/);
+    const asks = () => calls.filter((c) => c.method === 'sendMessage' && /нужен депозит/.test(c.body.text)).length;
+    const dep = pool.listChecks('funding')[0].id;
+    // The account is kept for this check: neither a release nor another request may take it.
+    say('/release co-1', ADMIN);
+    await expectCall('sendMessage', /держит депозит/);
+    expect(pool.accountsFor()).toHaveLength(0);
+    say(deposit);
+    await expect.poll(() => calls.filter((c) => c.method === 'sendMessage' && /Правильно понял[\s\S]*Bono Dep/.test(c.body.text)).length, { timeout: 5000 }).toBe(2);
+    await tap(/Правильно понял[\s\S]*Bono Dep/, 'Запустить', CHAT);
+    await expectCall('editMessageText', /уже идёт или ждёт денег/);
+    const before = calls.length;
+    await tap(/нужен депозит/, 'Начислено', CHAT, STRANGER);
+    await expect.poll(() => calls.slice(before).some((c) => /для автора заявки/.test(JSON.stringify(c.body)))).toBe(true);
+    await tap(/нужен депозит/, 'Начислено', CHAT, FUNDER);
+    await expect.poll(asks, { timeout: 20_000 }).toBe(2);
+    expect(last('sendMessage', /нужен депозит/)!.body.text).toContain('депозита на сайте не видно');
+    expect(pool.getCheck(dep)!.status).toBe('funding');
+    mock.credit(700);
+    await tap(/не видно/, 'Начислено', CHAT, FUNDER);
+    await expect.poll(() => pool.getCheck(dep)!.report?.verdict, { timeout: 40_000 }).toBe('passed');
+    expect(pool.reservedFor('co-1')).toBeUndefined();
+    expect(pool.getAccount('co-1')).toMatchObject({ status: 'free', hasRealMoney: true });
     expect(JSON.stringify(calls.map((c) => c.body))).not.toContain('SECRET');
   } finally {
     bot.stop();
