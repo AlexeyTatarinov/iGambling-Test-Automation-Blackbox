@@ -5,7 +5,7 @@ import { parsePattern, type Site } from '../../config/sites';
 import { BALANCE_URL, type WalletResponse } from '../wallet';
 import { decodePayload, getPath, readNumber, readText } from './payload';
 import { fill, gameKey, type BonusProfile, type GameProfile, type ProviderProfile, type Step } from './profile';
-import { Stop, type BonusDriver, type BonusInstance, type BonusRequest, type Round, type Wallet } from './types';
+import { Stop, type BonusDriver, type BonusInstance, type BonusRequest, type Round, type Spot, type Wallet } from './types';
 
 interface Seen {
   at: number;
@@ -25,6 +25,8 @@ export class WebDriver implements BonusDriver {
   private rounds: Round[] = [];
   private initSpins?: number;
   private crashed = false;
+  /** Bonus whose card has been opened since the page was loaded. */
+  private cardOpen?: string;
   private readonly bonusUrl: RegExp;
 
   constructor(
@@ -59,6 +61,7 @@ export class WebDriver implements BonusDriver {
   /** Loads the bonus page again and waits for a fresh wallet and bonus list. */
   private async refresh(): Promise<void> {
     const since = Date.now();
+    this.cardOpen = undefined;
     await this.page.goto(this.url(this.profile.bonuses.page), { waitUntil: 'domcontentloaded', timeout: this.timeoutMs * 2 });
     const end = since + this.timeoutMs;
     while (!((this.walletSeen?.at ?? 0) >= since && (this.bonusesSeen?.at ?? 0) >= since)) {
@@ -141,13 +144,21 @@ export class WebDriver implements BonusDriver {
   }
 
   async cardText(b: BonusInstance): Promise<string | undefined> {
+    const box = await this.openCard(b);
+    return box && (await box.isVisible()) ? box.innerText() : undefined;
+  }
+
+  private async openCard(b: BonusInstance): Promise<Locator | undefined> {
     const card = this.profile.card;
     if (!card) return undefined;
     const vars = { id: b.id, name: b.name };
-    if (card.steps?.length) await this.run(card.steps, 'открыть карточку', vars);
     const box = this.page.locator(fill(card.text, vars)).first();
+    // Still open: the steps would press the same buttons again.
+    if (this.cardOpen === b.id) return box;
+    if (card.steps?.length) await this.run(card.steps, 'открыть карточку', vars);
+    this.cardOpen = b.id;
     await box.waitFor({ timeout: 10_000 }).catch(() => {});
-    return (await box.isVisible()) ? box.innerText() : undefined;
+    return box;
   }
 
   activate(b: BonusInstance): Promise<void> {
@@ -159,6 +170,7 @@ export class WebDriver implements BonusDriver {
   }
 
   private async act(action: 'activate' | 'cancel', what: string, b: BonusInstance): Promise<void> {
+    this.cardOpen = undefined;
     await this.run(this.profile.actions[action], what, { id: b.id, name: b.name });
     // Let the request behind the last button finish before the page is loaded again.
     await this.page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
@@ -241,11 +253,68 @@ export class WebDriver implements BonusDriver {
     await page?.close().catch(() => {});
   }
 
-  async screenshot(name: string): Promise<string | undefined> {
-    const page = this.gamePage ?? this.page;
+  async screenshot(name: string, spot?: Spot): Promise<string | undefined> {
+    // The card and the balance are on the site's page, even while a game is open.
+    const page = spot ? this.page : (this.gamePage ?? this.page);
     if (!page) return undefined;
     const file = path.join(this.shotsDir, `${name}.png`);
-    await page.screenshot({ path: file, timeout: 15_000 });
+    // A picture without the frame is still better than none.
+    if (spot) await this.frame(spot).catch(() => {});
+    try {
+      await page.screenshot({ path: file, timeout: 15_000 });
+    } finally {
+      if (spot) await page.evaluate(() => document.getElementById('qa-frame')?.remove()).catch(() => {});
+    }
     return file;
+  }
+
+  /** Draws a red frame just outside the place, so that it covers nothing. */
+  private async frame(spot: Spot): Promise<void> {
+    const { shown } = this.profile.wallet;
+    const box = spot.at === 'card' ? await this.openCard(spot.bonus) : shown ? this.page.locator(shown).first() : undefined;
+    if (!box) return;
+    await box.waitFor({ timeout: 5000 });
+    // The data has arrived, the page may still be drawing it.
+    await this.page.waitForTimeout(300);
+    // No named functions inside: tsx would add a helper that does not exist on the page.
+    await box.evaluate((el, text) => {
+      let place: Element | Range = el;
+      if (text) {
+        // Compared without spaces and case: the words may be split between elements or shown in capitals.
+        const chars: { node: Node; at: number; c: string }[] = [];
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+          const node = walker.currentNode;
+          if (!node.parentElement?.checkVisibility()) continue;
+          const s = node.nodeValue ?? '';
+          for (let at = 0; at < s.length; at++) if (s[at].trim()) chars.push({ node, at, c: s[at].toLowerCase()[0] });
+        }
+        const want = Array.from(text.replace(/\s+/g, '').split(''), (c) => c.toLowerCase()[0]).join('');
+        const from = chars.map((x) => x.c).join('').indexOf(want);
+        if (want && from >= 0) {
+          const last = chars[from + want.length - 1];
+          place = document.createRange();
+          place.setStart(chars[from].node, chars[from].at);
+          place.setEnd(last.node, last.at + 1);
+        }
+      }
+      (place instanceof Range ? place.startContainer.parentElement! : place).scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+      const r = place.getBoundingClientRect();
+      const left = Math.max(1, r.left - 7);
+      const top = Math.max(1, r.top - 7);
+      const mark = document.createElement('div');
+      mark.id = 'qa-frame';
+      Object.assign(mark.style, {
+        position: 'fixed', left: `${left}px`, top: `${top}px`, right: 'auto', bottom: 'auto', margin: '0', padding: '0', boxSizing: 'border-box',
+        width: `${Math.min(innerWidth - 1, r.right + 7) - left}px`, height: `${Math.min(innerHeight - 1, r.bottom + 7) - top}px`,
+        border: '3px solid rgb(255, 0, 40)', borderRadius: '6px', background: 'transparent', pointerEvents: 'none', zIndex: '2147483647',
+      });
+      document.body.append(mark);
+      // Above the site's own pop-ups.
+      if (mark.showPopover) {
+        mark.popover = 'manual';
+        mark.showPopover();
+      }
+    }, spot.at === 'card' ? spot.text : undefined);
   }
 }

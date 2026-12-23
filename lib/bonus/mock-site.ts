@@ -125,11 +125,11 @@ export async function startMockSite(over: Partial<Omit<MockState, 'defects'>> & 
   const page = (title: string, body: string) => `<!doctype html><meta charset="utf-8"><title>${title}</title><body style="margin:0;font-family:sans-serif">${body}</body>`;
   const bonusPage = page(
     'Mis bonos',
-    `<input name="promo"><button id="apply">Aplicar</button><div id="promo-error" hidden></div><div id="list"></div>
+    `<header id="saldo" style="padding:12px;text-align:right"></header><input name="promo"><button id="apply">Aplicar</button><div id="promo-error" hidden></div><div id="list"></div>
      <script>
      const post = (p) => fetch(p, { method: 'POST' }).then((r) => r.json());
      const load = async () => {
-       fetch('/apg/v0/wallet/v1/account/balance');
+       fetch('/apg/v0/wallet/v1/account/balance').then((r) => r.json()).then(({ COP: w }) => (saldo.textContent = 'Saldo: $ ' + w.available + ' · Bono: $ ' + w.bonusCasino));
        const { data } = await (await fetch('/api/bonuses')).json();
        list.replaceChildren(...data.items.filter((b) => b.state !== 'CLOSED').map((b) => {
          const d = document.createElement('article');

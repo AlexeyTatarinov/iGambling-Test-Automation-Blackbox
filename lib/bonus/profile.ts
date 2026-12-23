@@ -48,7 +48,7 @@ export interface GameProfile {
 export interface BonusProfile {
   site: string;
   /** Paths inside the wallet response of the account currency. */
-  wallet: { real: string; bonus: string; pending: string };
+  wallet: { real: string; bonus: string; pending: string; /** Selector of the balance on the bonus page, framed on screenshots of money bugs. */ shown?: string };
   bonuses: {
     /** Page whose loading makes the site request the bonus list and the wallet. */
     page: string;

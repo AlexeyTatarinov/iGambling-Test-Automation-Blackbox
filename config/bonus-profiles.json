@@ -1,7 +1,7 @@
 [
   {
     "site": "demo-casino-co",
-    "wallet": { "real": "available", "bonus": "bonusCasino", "pending": "pendingBet" },
+    "wallet": { "real": "available", "bonus": "bonusCasino", "pending": "pendingBet", "shown": "#saldo" },
     "bonuses": {
       "page": "/{lang}/bonos",
       "url": "/\\/api\\/bonuses$/",

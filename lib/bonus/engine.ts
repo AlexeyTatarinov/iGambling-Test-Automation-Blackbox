@@ -7,7 +7,7 @@ import { CURRENCY_DECIMALS } from '../money';
 import { cardWager, compareCardText } from './card-text';
 import { gameKey } from './profile';
 import { titleOf } from './request';
-import { Stop, type BonusDriver, type BonusInstance, type BonusRequest, type CheckReport, type Finding, type Mode, type Round, type Verdict, type Wallet } from './types';
+import { Stop, type BonusDriver, type BonusInstance, type BonusRequest, type CheckReport, type Finding, type Mode, type Round, type Shot, type Spot, type Verdict, type Wallet } from './types';
 
 export interface EngineOptions {
   mode: Mode;
@@ -51,12 +51,23 @@ export async function runCheck(driver: BonusDriver, req: BonusRequest, o: Engine
   const show = (x: number) => String(+x.toFixed(2));
 
   const findings: Finding[] = [];
-  const add = (level: Finding['level'], text: string) => findings.push({ level, text });
-  const shots: string[] = [];
+  const add = (level: Finding['level'], text: string, seen?: string) => void findings.push({ level, text, seen });
+  const shots: Shot[] = [];
   const shoot = async (name: string) => {
     const file = await driver.screenshot(name).catch(() => undefined);
-    if (file) shots.push(file);
+    if (file) shots.push({ file });
   };
+  /** A picture for a bug, with the place framed. No spot = the bug is inside the game. */
+  const shootBug = async (note: string, spot?: Spot) => {
+    const file = await driver.screenshot(`bug-${shots.length + 1}`, spot).catch(() => undefined);
+    if (file) shots.push({ file, note });
+  };
+  const bug = async (text: string, spot?: Spot) => {
+    add('bug', text);
+    await shootBug(text, spot);
+  };
+  const BALANCE: Spot = { at: 'balance' };
+  const card = (bonus: BonusInstance, text?: string): Spot => ({ at: 'card', bonus, text });
   const guard = () => {
     if (o.signal?.aborted) throw new Stop('stopped', 'проверку отменили');
     if (Date.now() > deadline) throw new Stop('stopped', 'вышло время на проверку');
@@ -116,7 +127,7 @@ export async function runCheck(driver: BonusDriver, req: BonusRequest, o: Engine
     known = new Set(list.map((b) => b.id));
     add('ok', `бонус «${mine.name}» есть на аккаунте${req.nodeId && mine.nodeId ? `, ID ноды ${mine.nodeId}` : ''}`);
     if (req.nodeId && mine.nodeId === undefined) add('warn', 'сайт не показывает ID ноды, бонус найден по названию');
-    if (req.name && norm(mine.name) !== norm(req.name)) add('text', `название на карточке «${mine.name}», а в заявке «${req.name}»`);
+    if (req.name && norm(mine.name) !== norm(req.name)) add('text', `название на карточке «${mine.name}», а в заявке «${req.name}»`, mine.name);
 
     // ---- terms ----
     o.onStage?.('сверяю условия');
@@ -125,6 +136,7 @@ export async function runCheck(driver: BonusDriver, req: BonusRequest, o: Engine
     await shoot('card');
     if (text) findings.push(...compareCardText(text, req, o.lang));
     else add('warn', 'текст карточки не читается: в профиле сайта не указано, где он');
+    for (const f of findings.filter((x) => x.level === 'bug' || x.level === 'text').slice(0, 6)) await shootBug(f.text, card(mine, f.seen));
     if (req.kind === 'coins' || req.kind === 'freebet') throw new Stop('partial', 'для этого типа бонуса пока сверяются только условия');
     if (o.mode === 'read') throw new Stop('partial', 'режим «только смотреть»: сверены условия, бонус не активирован');
 
@@ -140,7 +152,7 @@ export async function runCheck(driver: BonusDriver, req: BonusRequest, o: Engine
       const now = await until(() => read(id), (b) => b?.status === 'active', settle);
       await shoot('activated');
       if (now?.status !== 'active') {
-        add('bug', 'после активации бонус не стал активным');
+        await bug('после активации бонус не стал активным', card(mine));
         throw new Stop('partial', 'бонус не активировался');
       }
       mine = now;
@@ -148,7 +160,7 @@ export async function runCheck(driver: BonusDriver, req: BonusRequest, o: Engine
     }
     touched = true;
     const activated = await driver.wallet();
-    if (!same(activated.real, before.real)) add('bug', `при активации реальный баланс изменился: ${show(before.real)} → ${show(activated.real)}`);
+    if (!same(activated.real, before.real)) await bug(`при активации реальный баланс изменился: ${show(before.real)} → ${show(activated.real)}`, BALANCE);
 
     // ---- what is credited ----
     let credited: number;
@@ -159,7 +171,7 @@ export async function runCheck(driver: BonusDriver, req: BonusRequest, o: Engine
       const w = await until(() => driver.wallet(), (x) => same(x.bonus - before!.bonus, req.amount!), settle);
       credited = w.bonus - before.bonus;
       if (same(credited, req.amount!)) add('ok', `на бонусный счёт пришло ${show(credited)}`);
-      else add('bug', `на бонусный счёт пришло ${show(credited)}, а в заявке ${show(req.amount!)}`);
+      else await bug(`на бонусный счёт пришло ${show(credited)}, а в заявке ${show(req.amount!)}`, BALANCE);
       if (credited <= 0) throw new Stop('partial', 'бонусных денег нет, отыгрывать нечего');
     }
 
@@ -167,7 +179,7 @@ export async function runCheck(driver: BonusDriver, req: BonusRequest, o: Engine
     if (req.wager > 0) await checkWagering(credited);
     else {
       const extra = (await driver.bonuses()).find((b) => b.status === 'active' && ours(b) && (b.wagerTarget ?? 0) > 0);
-      if (extra) add('bug', `бонус должен быть без вейджера, а сайт требует отыграть ${show(extra.wagerTarget!)}`);
+      if (extra) await bug(`бонус должен быть без вейджера, а сайт требует отыграть ${show(extra.wagerTarget!)}`, card(extra));
       else add('ok', 'вейджера нет, как и должно быть');
     }
   } catch (e) {
@@ -212,7 +224,7 @@ export async function runCheck(driver: BonusDriver, req: BonusRequest, o: Engine
       // Pressing spin outside the free spins mode would bet the account's own money.
       throw new Stop('not-verified', 'игра не сообщила о фриспинах до первого спина, крутить вслепую нельзя: ставка могла уйти с баланса');
     }
-    if (opened.spinsLeft !== undefined && opened.spinsLeft !== total) add('bug', `игра показывает ${opened.spinsLeft} фриспинов, а в заявке ${total}`);
+    if (opened.spinsLeft !== undefined && opened.spinsLeft !== total) await bug(`игра показывает ${opened.spinsLeft} фриспинов, а в заявке ${total}`);
     if (opened.spinsLeft === 0) throw new Stop('partial', 'игра открылась без фриспинов');
 
     let left = opened.spinsLeft ?? total;
@@ -225,23 +237,23 @@ export async function runCheck(driver: BonusDriver, req: BonusRequest, o: Engine
       won = r.win + won;
       if (r.spinsLeft === undefined) throw new Stop('not-verified', `спин ${i}: игра не прислала остаток фриспинов`);
       if (r.spinsLeft !== left - 1) {
-        add('bug', `спин ${i}: осталось ${r.spinsLeft} фриспинов, а должно быть ${left - 1}`);
+        await bug(`спин ${i}: осталось ${r.spinsLeft} фриспинов, а должно быть ${left - 1}`);
         // The counter is broken: more presses could turn into real bets.
         throw new Stop('partial', 'счётчик фриспинов сломан, дальше не крутил');
       }
       left = r.spinsLeft;
       if (!wrongValue && req.spinValue && r.bet !== undefined && !same(r.bet, req.spinValue)) {
         wrongValue = true;
-        add('bug', `номинал спина ${show(r.bet)}, а в заявке ${show(req.spinValue)}`);
+        await bug(`номинал спина ${show(r.bet)}, а в заявке ${show(req.spinValue)}`);
       }
       // Reading the wallet reloads a page of the site: often enough to notice a wrong bet early, not on every spin.
       if (i > 2 && i % 5 && i < count) continue;
       const w = await driver.wallet();
       if (w.real < start.real - unit) {
-        add('bug', `спин ${i}: списаны реальные деньги, ${show(start.real)} → ${show(w.real)}`);
+        await bug(`спин ${i}: списаны реальные деньги, ${show(start.real)} → ${show(w.real)}`, BALANCE);
         throw new Stop('stopped', 'фриспин списал реальные деньги');
       }
-      if (w.bonus < start.bonus - unit) add('bug', `спин ${i}: списаны бонусные деньги, ${show(start.bonus)} → ${show(w.bonus)}`);
+      if (w.bonus < start.bonus - unit) await bug(`спин ${i}: списаны бонусные деньги, ${show(start.bonus)} → ${show(w.bonus)}`, BALANCE);
       if (i === 1) await shoot('first-spin');
     }
     add('ok', `прокручено ${count} фриспинов, счётчик уменьшался правильно`);
@@ -258,9 +270,12 @@ export async function runCheck(driver: BonusDriver, req: BonusRequest, o: Engine
     const got = w[to] - start[to];
     const wrong = w[other] - start[other];
     const capped = expected < won ? ` (выиграно ${show(won)}, потолок ${show(req.maxWin!)})` : '';
+    const wrongMoney: string[] = [];
     if (same(got, expected)) add('ok', expected ? `выигрыш ${show(expected)} пришёл на ${label[to]} счёт${capped}` : 'фриспины закончились без выигрыша');
-    else add('bug', `на ${label[to]} счёт пришло ${show(got)}, а должно ${show(expected)}${capped}`);
-    if (Math.abs(wrong) > unit) add('bug', `${label[other]} счёт изменился на ${show(wrong)}, хотя выигрыш должен идти на ${label[to]}`);
+    else wrongMoney.push(`на ${label[to]} счёт пришло ${show(got)}, а должно ${show(expected)}${capped}`);
+    if (Math.abs(wrong) > unit) wrongMoney.push(`${label[other]} счёт изменился на ${show(wrong)}, хотя выигрыш должен идти на ${label[to]}`);
+    for (const text of wrongMoney) add('bug', text);
+    if (wrongMoney.length) await shootBug(wrongMoney.join('\n'), BALANCE);
     return Math.max(0, got);
   }
 
@@ -275,8 +290,10 @@ export async function runCheck(driver: BonusDriver, req: BonusRequest, o: Engine
     // It could not be read before the spins; now it can.
     const i = findings.findIndex((f) => f.level === 'warn' && f.text.includes('«вейджер»'));
     if (i >= 0) findings.splice(i, 1);
-    if (seen === req.wager) add('ok', `на карточке после начала отыгрыша: вейджер x${seen}`);
-    else add('text', `на карточке после начала отыгрыша: вейджер x${seen}, а в заявке x${req.wager}`);
+    if (seen.value === req.wager) return add('ok', `на карточке после начала отыгрыша: вейджер x${seen.value}`);
+    const text = `на карточке после начала отыгрыша: вейджер x${seen.value}, а в заявке x${req.wager}`;
+    add('text', text, seen.seen);
+    await shootBug(text, card(b, seen.seen));
   }
 
   async function checkWagering(credited: number): Promise<void> {
@@ -289,15 +306,15 @@ export async function runCheck(driver: BonusDriver, req: BonusRequest, o: Engine
     const w = await until(find, Boolean, settle);
     await shoot('wager');
     if (!w) {
-      add('bug', `вейджер не создан: на счёт пришло ${show(credited)}, отыграть нужно ${show(target)}`);
+      await bug(`вейджер не создан: на счёт пришло ${show(credited)}, отыграть нужно ${show(target)}`, card(mine!));
       return;
     }
     // The base may be off by one unit of rounding, and the multiplier scales that.
     if (Math.abs(w.wagerTarget! - target) <= unit * (req.wager + 1)) add('ok', `вейджер ${show(w.wagerTarget!)} = ${show(credited)} × ${req.wager}`);
-    else add('bug', `вейджер ${show(w.wagerTarget!)}, а должен быть ${show(credited)} × ${req.wager} = ${show(target)}`);
+    else await bug(`вейджер ${show(w.wagerTarget!)}, а должен быть ${show(credited)} × ${req.wager} = ${show(target)}`, card(w));
     await compareShownWager(w);
     if (w.wagerProgress === undefined) throw new Stop('partial', 'сайт не отдаёт прогресс отыгрыша');
-    if (!same(w.wagerProgress, 0)) add('bug', `отыгрыш начинается с ${show(w.wagerProgress)}, а не с нуля`);
+    if (!same(w.wagerProgress, 0)) await bug(`отыгрыш начинается с ${show(w.wagerProgress)}, а не с нуля`, card(w));
 
     if (o.mode !== 'bets') throw new Stop('partial', 'ставки отыгрыша выключены в настройках: вейджер создан, но его движение не проверено');
     let wallet = await driver.wallet();
@@ -323,12 +340,12 @@ export async function runCheck(driver: BonusDriver, req: BonusRequest, o: Engine
       const expected = { bonus: wallet.bonus - bet + r.win, progress: progress + (bet * game.contribution) / 100 };
       const now = await until(() => driver.wallet(), (x) => same(x.bonus, expected.bonus), settle);
       if (!same(now.real, 0)) {
-        add('bug', `ставка ${i}: реальный счёт изменился на ${show(now.real)}, хотя ставка была с бонусного`);
+        await bug(`ставка ${i}: реальный счёт изменился на ${show(now.real)}, хотя ставка была с бонусного`, BALANCE);
         throw new Stop('stopped', 'реальный баланс изменился во время проверки');
       }
       if (!same(bet, game.bet)) throw new Stop('stopped', `игра поставила ${show(bet)} вместо ${show(game.bet)}`);
       if (!same(now.bonus, expected.bonus)) {
-        add('bug', `ставка ${i}: на бонусном счёте ${show(now.bonus)}, а должно быть ${show(expected.bonus)} (ставка ${show(bet)}, выигрыш ${show(r.win)})`);
+        await bug(`ставка ${i}: на бонусном счёте ${show(now.bonus)}, а должно быть ${show(expected.bonus)} (ставка ${show(bet)}, выигрыш ${show(r.win)})`, BALANCE);
         return;
       }
       const state = await until(() => read(w.id), (b) => !b || b.status === 'closed' || same(b.wagerProgress ?? -1, expected.progress), settle);
@@ -338,8 +355,7 @@ export async function runCheck(driver: BonusDriver, req: BonusRequest, o: Engine
         break;
       }
       if (!same(state.wagerProgress ?? -1, expected.progress)) {
-        await shoot('wager-broken');
-        add('bug', `отыгрыш сломан на ставке ${i}: прогресс ${show(state.wagerProgress ?? 0)}, а должен быть ${show(expected.progress)}`);
+        await bug(`отыгрыш сломан на ставке ${i}: прогресс ${show(state.wagerProgress ?? 0)}, а должен быть ${show(expected.progress)}`, card(state));
         return;
       }
       progress = state.wagerProgress!;

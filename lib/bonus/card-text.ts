@@ -16,14 +16,24 @@ const PATTERNS = {
   maxWin: [new RegExp(String.raw`(?:ganancia m[aá]xima|m[aá]ximo de ganancia|ganho m[aá]ximo|max(?:imum)?\.? win(?:nings)?)[^.\n\d]{0,30}?${N}`, 'gi')],
 };
 
-function numbers(text: string, patterns: RegExp[]): number[] {
-  const out = new Set<number>();
-  for (const rx of patterns) for (const m of text.matchAll(rx)) out.add(parseNumber((m[1] ?? m[2])!));
-  return [...out];
+interface Found {
+  value: number;
+  /** The words it was read from. */
+  seen: string;
+}
+
+function numbers(text: string, patterns: RegExp[]): Found[] {
+  const out = new Map<number, string>();
+  for (const rx of patterns)
+    for (const m of text.matchAll(rx)) {
+      const value = parseNumber((m[1] ?? m[2])!);
+      if (!out.has(value)) out.set(value, m[0]);
+    }
+  return [...out].map(([value, seen]) => ({ value, seen }));
 }
 
 /** The wagering multiplier alone: many cards show it only once the free spins are over. */
-export function cardWager(text: string): number | undefined {
+export function cardWager(text: string): Found | undefined {
   const found = numbers(text, PATTERNS.wager);
   return found.length === 1 ? found[0] : undefined;
 }
@@ -33,8 +43,8 @@ export function compareCardText(text: string, req: BonusRequest, lang: Lang): Fi
   const check = (what: string, expected: number | undefined, patterns: RegExp[]) => {
     if (!expected) return;
     const found = numbers(text, patterns);
-    if (found.length === 1 && found[0] === expected) out.push({ level: 'ok', text: `текст карточки: ${what} ${expected}` });
-    else if (found.length === 1) out.push({ level: 'text', text: `текст карточки: ${what} ${found[0]}, а в заявке ${expected}` });
+    if (found.length === 1 && found[0].value === expected) out.push({ level: 'ok', text: `текст карточки: ${what} ${expected}` });
+    else if (found.length === 1) out.push({ level: 'text', text: `текст карточки: ${what} ${found[0].value}, а в заявке ${expected}`, seen: found[0].seen });
     else out.push({ level: 'warn', text: `текст карточки: не удалось однозначно прочитать «${what}», сверьте по скриншоту` });
   };
   check('спинов', req.spins, PATTERNS.spins);
@@ -42,6 +52,6 @@ export function compareCardText(text: string, req: BonusRequest, lang: Lang): Fi
   check('макс. выигрыш', req.maxWin, PATTERNS.maxWin);
   // The bonus name is written by CRM and may be in any language.
   const lines = text.split('\n').map((l) => l.trim()).filter((l) => l && l !== req.name);
-  for (const i of detectTextIssues(lines, lang)) out.push({ level: 'text', text: `текст карточки: ${i.problem === 'placeholder or technical value in UI' ? 'техническая заглушка' : i.problem.startsWith('looks like an') ? 'непереведённый ключ' : 'похоже на другой язык'}: «${i.text.slice(0, 80)}»` });
+  for (const i of detectTextIssues(lines, lang)) out.push({ level: 'text', text: `текст карточки: ${i.problem === 'placeholder or technical value in UI' ? 'техническая заглушка' : i.problem.startsWith('looks like an') ? 'непереведённый ключ' : 'похоже на другой язык'}: «${i.text.slice(0, 80)}»`, seen: i.text });
   return out;
 }

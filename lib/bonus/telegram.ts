@@ -8,7 +8,7 @@ import { SITES } from '../../config/sites';
 import * as pool from './pool';
 import { loadProfiles } from './profile';
 import { describeRequest, emptyTemplate, parseRequest, titleOf } from './request';
-import { poolText, reportText } from './report-text';
+import { pickShots, poolText, reportText } from './report-text';
 import type { CheckReport } from './types';
 import { Wizard } from './wizard';
 import { Worker, type WorkerEvents } from './worker';
@@ -131,11 +131,11 @@ export class BonusBot {
     const keyboard: Keyboard = [[{ text: 'Проверить заново', callback_data: `again:${c.id}` }]];
     if (r.cleanup === 'kept') keyboard.unshift([{ text: 'Отменить бонус и вернуть аккаунт', callback_data: `release:${c.id}` }]);
     await this.send(o.chat, o.thread, reportText(c, r), keyboard);
-    const shots = r.shots.filter((f) => fs.existsSync(f)).slice(-4);
-    for (const file of shots) {
+    for (const { file, note } of pickShots(r.shots.filter((s) => fs.existsSync(s.file)))) {
       const form = new FormData();
       form.set('chat_id', String(o.chat));
       if (o.thread) form.set('message_thread_id', String(o.thread));
+      if (note) form.set('caption', `🔴 ${note}`.slice(0, 1000));
       form.set('photo', new Blob([new Uint8Array(fs.readFileSync(file))], { type: 'image/png' }), 'screen.png');
       await this.call('sendPhoto', form, 60_000).catch((e) => this.warn(e));
     }

@@ -71,6 +71,17 @@ export type Verdict = 'passed' | 'bonus-bug' | 'text-bug' | 'partial' | 'not-ver
 export interface Finding {
   level: 'ok' | 'bug' | 'text' | 'warn' | 'partial';
   text: string;
+  /** The words on the bonus card this is about, to frame them on the screenshot. */
+  seen?: string;
+}
+
+/** What to frame in red on a screenshot. Nothing inside a game: it is drawn as one picture. */
+export type Spot = { at: 'card'; bonus: BonusInstance; /** Missing = the whole card. */ text?: string } | { at: 'balance' };
+
+export interface Shot {
+  file: string;
+  /** Set when the picture shows a bug: what is wrong on it. */
+  note?: string;
 }
 
 export interface CheckReport {
@@ -81,7 +92,7 @@ export interface CheckReport {
   instanceId?: string;
   before?: Wallet;
   after?: Wallet;
-  shots: string[];
+  shots: Shot[];
   /** Account state after the clean-up. */
   cleanup: 'clean' | 'failed' | 'kept' | 'not-needed';
   seconds: number;
@@ -108,7 +119,8 @@ export interface BonusDriver {
   playRound(): Promise<Round>;
   closeGame(): Promise<void>;
   cancel(b: BonusInstance): Promise<void>;
-  screenshot(name: string): Promise<string | undefined>;
+  /** With a spot: a picture of that place in a red frame; without a frame if the place cannot be found. */
+  screenshot(name: string, spot?: Spot): Promise<string | undefined>;
   /** Bet of the reference game that a request may use, smallest first. */
   referenceGames(): { slug: string; bet: number; contribution: number }[];
 }

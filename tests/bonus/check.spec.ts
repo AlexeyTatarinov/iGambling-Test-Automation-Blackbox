@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Browser } from '@playwright/test';
+import { PNG } from 'pngjs';
 import { runCheck } from '../../lib/bonus/engine';
 import { mockBonus, mockSiteConfig, startMockSite, type Defect, type MockState } from '../../lib/bonus/mock-site';
 import type { BonusProfile } from '../../lib/bonus/profile';
@@ -22,13 +23,15 @@ interface Options {
   mode?: Mode;
   signal?: AbortSignal;
   onStage?: (s: string) => void;
+  /** Folder for the pictures when one test runs two checks. */
+  dir?: string;
 }
 
-async function check(browser: Browser, req: BonusRequest, site: Partial<Omit<MockState, 'defects'>> & { defects?: Defect[] }, o: Options = {}): Promise<CheckReport & { state: MockState }> {
+async function check(browser: Browser, req: BonusRequest, site: Partial<Omit<MockState, 'defects'>> & { defects?: Defect[] }, { dir = '', ...o }: Options = {}): Promise<CheckReport & { state: MockState }> {
   const mock = await startMockSite(site);
   const context = await browser.newContext({ viewport: { width: 800, height: 860 } });
   try {
-    const driver = new WebDriver(context, mockSiteConfig(mock.url), PROFILE, test.info().outputDir, 4000);
+    const driver = new WebDriver(context, mockSiteConfig(mock.url), PROFILE, test.info().outputPath(dir), 4000);
     await driver.open();
     const report = await runCheck(driver, req, { mode: 'bets', currency: 'COP', lang: 'es', pollMs: 100, settleMs: 1500, arriveMs: 800, bets: 3, ...o });
     return { ...report, state: mock.state };
@@ -42,6 +45,7 @@ const bugs = (r: CheckReport) => r.findings.filter((f) => f.level === 'bug').map
 test('a correct free spins bonus passes and is removed afterwards', async ({ browser }) => {
   const r = await check(browser, REQ, {});
   expect(r.findings.filter((f) => f.level !== 'ok')).toEqual([]);
+  expect(r.shots.filter((s) => s.note)).toEqual([]);
   expect(r).toMatchObject({ verdict: 'passed', cleanup: 'clean', after: { real: 0, bonus: 0 } });
   expect(r.state.betCount).toBe(3);
 });
@@ -65,6 +69,34 @@ for (const [defect, expected] of DEFECTS) {
 test('a wrong card text is a text bug, not a bonus bug', async ({ browser }) => {
   const r = await check(browser, REQ, { defects: ['card-text'] });
   expect(r.verdict).toBe('text-bug');
+});
+
+/** Size of the red frame on a picture, 0 × 0 without one. */
+function frameOn(file: string): { width: number; height: number } {
+  const { data, width } = PNG.sync.read(fs.readFileSync(file));
+  let [left, top, right, bottom] = [Infinity, Infinity, -1, -1];
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i] !== 255 || data[i + 1] !== 0 || data[i + 2] !== 40) continue;
+    const x = (i / 4) % width;
+    const y = Math.floor(i / 4 / width);
+    [left, top, right, bottom] = [Math.min(left, x), Math.min(top, y), Math.max(right, x), Math.max(bottom, y)];
+  }
+  return right < 0 ? { width: 0, height: 0 } : { width: right - left, height: bottom - top };
+}
+
+test('bugs get a picture with a red frame and a note, other pictures get none', async ({ browser }) => {
+  const [text, money] = await Promise.all((['card-text', 'winnings-to-real'] as const).map((d) => check(browser, REQ, { defects: [d] }, { dir: d })));
+  const [wrong] = text.shots.filter((s) => s.note);
+  expect(wrong.note).toContain('вейджер 20, а в заявке 30');
+  // Around the words, not the whole 800 px wide card.
+  const words = frameOn(wrong.file);
+  expect(words.width).toBeGreaterThan(100);
+  expect(words.width).toBeLessThan(300);
+  expect(words.height).toBeLessThan(50);
+  expect(frameOn(text.shots.findLast((s) => !s.note)!.file)).toEqual({ width: 0, height: 0 });
+
+  expect(money.shots.find((s) => s.note)!.note).toContain('реальный счёт изменился на 4000');
+  expect((frameOn(money.shots.find((s) => s.note)!.file)).width).toBeGreaterThan(300);
 });
 
 test('finds the bonus by the CRM node ID among cards with the same name', async ({ browser }) => {

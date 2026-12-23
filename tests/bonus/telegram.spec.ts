@@ -92,6 +92,7 @@ test('request → button → check → report, with strangers kept out', async (
     say('/start', STRANGER, STRANGER);
     await expectCall('sendMessage', /Вас нет в списке/);
     mock.state.bonuses = [mockBonus({ id: 'second', nodeId: '4242' })];
+    mock.state.defects.add('wager-multiplier');
     say('/start', AUTHOR, AUTHOR);
     await tap(/Какой тип бонуса/, 'Фриспины');
     if (SITES.length > 1) await tap(/На каком сайте/, siteId);
@@ -112,7 +113,10 @@ test('request → button → check → report, with strangers kept out', async (
     await tap(/потолок выигрыша/, 'Нет');
     await tap(/Проверяем это/, 'Запустить');
     await expect.poll(() => pool.getCheck(2)?.status, { timeout: 30_000 }).toBe('done');
-    expect(pool.getCheck(2)).toMatchObject({ request: { nodeId: '4242', spins: 5, wager: 30, winningsTo: 'bonus' }, report: { verdict: 'passed' } });
+    expect(pool.getCheck(2)).toMatchObject({ request: { nodeId: '4242', spins: 5, wager: 30, winningsTo: 'bonus' }, report: { verdict: 'bonus-bug' } });
+    // The bug comes with a picture that says what is wrong on it.
+    const captions = () => calls.filter((c) => c.method === 'sendPhoto').map((c) => Buffer.from(c.body, 'latin1').toString());
+    await expect.poll(() => captions().some((c) => c.includes('🔴 вейджер 140000, а должен быть')), { timeout: 5000 }).toBe(true);
 
     // In the group: other people's buttons and talk are not answers, a reply to the question is.
     say('/start');

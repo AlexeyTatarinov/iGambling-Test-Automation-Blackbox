@@ -1,7 +1,7 @@
 /** Report as plain text for Telegram and the terminal. No addresses, tokens or logins in it. */
 import type { AccountStatus, Account, Check } from './pool';
 import { titleOf } from './request';
-import type { CheckReport, Verdict } from './types';
+import type { CheckReport, Shot, Verdict } from './types';
 
 export const VERDICT_TEXT: Record<Verdict, string> = {
   passed: '✅ Проверено, всё верно',
@@ -35,6 +35,13 @@ export function reportText(check: Check, r: CheckReport): string {
     .filter((l) => l !== undefined)
     .join('\n')
     .replace(/\n{3,}/g, '\n\n');
+}
+
+/** Pictures for the chat: those of bugs first, then the latest ordinary ones up to four. */
+export function pickShots(shots: Shot[]): Shot[] {
+  const bugs = shots.filter((s) => s.note).slice(0, 6);
+  const rest = 4 - bugs.length;
+  return [...bugs, ...(rest > 0 ? shots.filter((s) => !s.note).slice(-rest) : [])];
 }
 
 const STATUS: Record<AccountStatus, string> = { free: 'свободен', busy: 'занят', cleanup: 'требует уборки', review: 'оставлен для разбора', out: 'выведен' };
