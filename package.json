@@ -8,6 +8,7 @@
     "test:unit": "playwright test --project=unit",
     "login": "tsx scripts/login.ts",
     "recon": "tsx scripts/recon.ts",
+    "bonus:record": "tsx scripts/recon.ts --guide",
     "recon:report": "tsx scripts/recon-report.ts",
     "bonus": "tsx scripts/bonus.ts",
     "bonus:bot": "tsx scripts/bonus-bot.ts",

@@ -8,10 +8,12 @@
  *   wallet.jsonl   — each balance response of the site, only when it changed
  *   clicks.jsonl   — where you pressed: the button on the site or the point inside the game
  *   marks.jsonl    — your notes typed in the terminal, each with screenshots
- *   trace.zip      — Playwright trace (screens, DOM, network); open: npx playwright show-trace
+ *   html/          — the page and its frames as they were at each mark
+ *   trace.zip      — Playwright trace (screens, DOM, network); open: npx playwright show-trace. Not with --guide: too heavy for long games
  *
  *   npm run recon -- <site-id> <label>          e.g. npm run recon -- my-site freespins
  *   npm run recon -- <site-id> <label> --account=co-1   (an account of the bonus pool)
+ *   npm run bonus:record -- <site-id> --account=co-1   asks to do one step at a time (same as --guide); add --kind=freespins|money|crash to skip the first question
  *   npm run recon -- <site-id> <label> --headless --no-proxy --url=<url> --cdp=<port>   (self-test only)
  *
  * In the terminal: type a note and press Enter to mark a step ("activated bonus").
@@ -25,6 +27,7 @@ import readline from 'node:readline';
 import { chromium, type Page, type Response } from '@playwright/test';
 import { authFile, getSite, proxyFor } from '../config/sites';
 import { DATA } from '../lib/paths';
+import { Guide, GUIDE_KINDS } from '../lib/bonus/guide';
 import { analyzeRecording } from '../lib/bonus/recording';
 import { BALANCE_URL } from '../lib/wallet';
 
@@ -58,7 +61,9 @@ const PRESS_LISTENER = `addEventListener('pointerdown', (e) => {
 async function main(): Promise<void> {
   const args = process.argv.slice(2).filter((a) => !a.startsWith('--'));
   const flags = process.argv.slice(2).filter((a) => a.startsWith('--'));
-  const [siteId, labelRaw = 'walkthrough'] = args;
+  const kind = GUIDE_KINDS.find(([k]) => flags.includes(`--kind=${k}`))?.[0];
+  const guide = flags.includes('--guide') ? new Guide(kind) : undefined;
+  const [siteId, labelRaw = guide ? `guide${kind ? `-${kind}` : ''}` : 'walkthrough'] = args;
   if (!siteId) throw new Error('Usage: npm run recon -- <site-id> <label>');
   const headless = flags.includes('--headless');
   const startUrl = flags.find((f) => f.startsWith('--url='))?.slice(6);
@@ -71,7 +76,7 @@ async function main(): Promise<void> {
   const label = labelRaw.replace(/[^\w-]+/g, '-');
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const dir = path.join(DATA, 'recon', `${stamp}-${site.id}-${label}`);
-  fs.mkdirSync(path.join(dir, 'shots'), { recursive: true });
+  for (const d of ['shots', 'html']) fs.mkdirSync(path.join(dir, d), { recursive: true });
 
   const t0 = Date.now();
   const ts = () => ({ at: new Date().toISOString(), t: +((Date.now() - t0) / 1000).toFixed(2) });
@@ -82,7 +87,7 @@ async function main(): Promise<void> {
     w.write(JSON.stringify({ ...ts(), ...row }) + '\n');
   };
 
-  const browser = await chromium.launch({ headless, proxy: noProxy ? undefined : proxyFor(site), args: cdp ? [`--remote-debugging-port=${cdp}`] : [] });
+  const browser = await chromium.launch({ headless, proxy: noProxy ? undefined : proxyFor(site), args: ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp', ...(cdp ? [`--remote-debugging-port=${cdp}`] : [])] });
   const auth = authFile(account ? { ...site, id: account } : site);
   const context = await browser.newContext({
     locale: site.locale,
@@ -90,6 +95,19 @@ async function main(): Promise<void> {
     viewport: site.viewport,
     storageState: fs.existsSync(auth) ? auth : undefined,
   });
+  if (!noProxy) {
+    console.log('Проверяю прокси...');
+    const { assertCountry } = await import('../lib/bonus/runner');
+    try {
+      if (!proxyFor(site)) throw new Error(`не задан прокси ${site.proxyEnv}`);
+      await assertCountry(context, site);
+    } catch (e) {
+      console.log(`Запись не начата: ${(e as Error).message}`);
+      await browser.close();
+      process.exit(1);
+    }
+    console.log(`Прокси работает, страна ${site.geo}.`);
+  }
   // The trace keeps form data, so it starts only once the wallet answers: a password typed at login never gets into it.
   let tracing: Promise<unknown> | undefined;
 
@@ -136,14 +154,14 @@ async function main(): Promise<void> {
       responses++;
       if (BALANCE_URL.test(url) && r.status() === 200 && body !== lastWallet) {
         lastWallet = body;
-        tracing ??= context.tracing.start({ screenshots: true, snapshots: true }).catch((e) => console.log(`Trace: ${e.message}`));
+        if (!guide) tracing ??= context.tracing.start({ screenshots: true, snapshots: true }).catch((e) => console.log(`Trace: ${e.message}`));
         try {
           lastWalletBody = JSON.parse(body);
         } catch {
           lastWalletBody = body;
         }
         log('wallet.jsonl', { page: n, wallet: lastWalletBody });
-        console.log(`  [${ts().t}s] wallet changed`);
+        if (!guide) console.log(`  [${ts().t}s] wallet changed`);
       }
     } catch {
       /* page closed while reading */
@@ -179,16 +197,22 @@ async function main(): Promise<void> {
     const no = ++markNo;
     const shots: string[] = [];
     for (const [p, n] of pages) {
+      for (const [i, f] of p.frames().entries()) {
+        // A game that is busy drawing may never answer: do not hold the player up.
+        const html = await Promise.race([f.content().catch(() => ''), new Promise<string>((r) => setTimeout(r, 3000, ''))]);
+        if (html) fs.writeFileSync(path.join(dir, 'html', `${String(no).padStart(3, '0')}-page${n}-frame${i}.html`), `<!-- ${f.url().slice(0, 300)} -->\n${html}`);
+      }
       const file = `shots/${String(no).padStart(3, '0')}-page${n}.png`;
       await p.screenshot({ path: path.join(dir, file), timeout: 10_000 }).then(() => shots.push(file)).catch(() => undefined);
     }
     log('marks.jsonl', { kind: 'mark', no, text, shots, urls: [...pages].map(([p, n]) => ({ page: n, url: p.url() })), wallet: lastWalletBody });
-    console.log(`  [${ts().t}s] mark ${no} saved (${shots.length} screenshots)`);
+    console.log(guide ? `  ✓ записано, снимков: ${shots.length}` : `  [${ts().t}s] mark ${no} saved (${shots.length} screenshots)`);
   };
 
   console.log(`\nRecording to ${dir}`);
   console.log(fs.existsSync(auth) ? 'Saved session loaded.' : 'No saved session: log in in the browser window.');
-  console.log('Type a note + Enter to mark a step. Type q + Enter to finish.\n');
+  if (guide) console.log(`\nБраузер открыт. Делайте шаг в браузере, потом возвращайтесь сюда и нажимайте Enter.\nПо ходу можно написать заметку текстом. Закончить раньше: q и Enter.\n${guide.question()}`);
+  else console.log('Type a note + Enter to mark a step. Type q + Enter to finish.\n');
 
   const rl = readline.createInterface({ input: process.stdin });
   let finishing = false;
@@ -232,6 +256,13 @@ async function main(): Promise<void> {
   rl.on('line', (line) => {
     const text = line.trim();
     if (text === 'q') later(finish);
+    else if (guide)
+      later(async () => {
+        const a = guide.take(line, !!lastWallet);
+        if (a.mark) await mark(a.mark);
+        console.log(a.say);
+        if (a.finish) await finish();
+      });
     else if (text) later(() => mark(text));
   });
   rl.on('close', () => later(finish));

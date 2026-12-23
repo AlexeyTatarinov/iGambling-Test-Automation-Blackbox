@@ -33,7 +33,7 @@ export interface RunOptions {
 }
 
 /** The first page visited is not the casino: without the right country the site is not touched at all. */
-async function assertCountry(context: BrowserContext, site: Site): Promise<void> {
+export async function assertCountry(context: BrowserContext, site: Site): Promise<void> {
   const page = await context.newPage();
   try {
     const res = await page.goto('https://www.cloudflare.com/cdn-cgi/trace', { timeout: 45_000 });
