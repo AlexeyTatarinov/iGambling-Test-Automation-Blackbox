@@ -28,13 +28,9 @@ import { chromium, type Page, type Response } from '@playwright/test';
 import { authFile, getSite, proxyFor } from '../config/sites';
 import { DATA } from '../lib/paths';
 import { Guide, GUIDE_KINDS } from '../lib/bonus/guide';
+import { BINARY, MAX_BODY, PASSWORD, SKIP_URL } from '../lib/bonus/har';
 import { analyzeRecording } from '../lib/bonus/recording';
 import { BALANCE_URL } from '../lib/wallet';
-
-const MAX_BODY = 256 * 1024;
-/** Games answer with all sorts of content types, so requests made by scripts are kept unless they are media. */
-const BINARY = /^(image|audio|video|font)\/|javascript|css|wasm/i;
-const SKIP_URL = /\.(js|css|png|jpe?g|gif|webp|svg|woff2?|ttf|mp3|ogg|wav|mp4|ico)(\?|$)/i;
 
 /** Text, not a function: tsx adds a helper to functions that does not exist in the page. */
 const PRESS_LISTENER = `addEventListener('pointerdown', (e) => {
@@ -136,7 +132,7 @@ async function main(): Promise<void> {
       const truncated = body.length > MAX_BODY;
       if (truncated) body = body.slice(0, MAX_BODY);
       let post = req.postData();
-      if (post && /passw|senha|contrase/i.test(post)) {
+      if (post && PASSWORD.test(post)) {
         post = '<removed>';
         body = '<removed: login>';
       }
