@@ -24,6 +24,8 @@ export interface Origin {
   thread?: number;
   user: number;
   message?: number;
+  /** The request was made in this private chat and moved to the work chat; the author gets the result there too. */
+  from?: number;
 }
 
 export interface Check {

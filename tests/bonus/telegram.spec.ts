@@ -115,6 +115,11 @@ test('request → button → check → report, with strangers kept out', async (
     await tap(/Проверяем это/, 'Запустить');
     await expect.poll(() => pool.getCheck(2)?.status, { timeout: 30_000 }).toBe('done');
     expect(pool.getCheck(2)).toMatchObject({ request: { nodeId: '4242', spins: 5, wager: 30, winningsTo: 'bonus' }, report: { verdict: 'bonus-bug' } });
+    // A private request goes on in the work chat, and its author gets the result in private as well.
+    const heard = (method: string, chat: number, re: RegExp) => calls.some((c) => c.method === method && c.body.chat_id === chat && re.test(c.body.text));
+    expect(heard('sendMessage', CHAT, /Заявка №2 из лички[\s\S]*user\?id=11/)).toBe(true);
+    expect(heard('editMessageText', AUTHOR, /№2 .*отправлено в рабочий чат/)).toBe(true);
+    await expect.poll(() => heard('sendMessage', AUTHOR, /Снимки и кнопки — в рабочем чате/)).toBe(true);
     // The bug comes with a picture that says what is wrong on it.
     const captions = () => calls.filter((c) => c.method === 'sendPhoto').map((c) => Buffer.from(c.body, 'latin1').toString());
     await expect.poll(() => captions().some((c) => c.includes('🔴 вейджер 140000, а должен быть')), { timeout: 5000 }).toBe(true);
@@ -179,6 +184,22 @@ test('request → button → check → report, with strangers kept out', async (
     await expect.poll(() => pool.getCheck(dep)!.report?.verdict, { timeout: 40_000 }).toBe('passed');
     expect(pool.reservedFor('co-1')).toBeUndefined();
     expect(pool.getAccount('co-1')).toMatchObject({ status: 'free', hasRealMoney: true });
+
+    // A deposit asked for in private: the person who credits is called in the work chat, the author can take it back.
+    say(deposit, AUTHOR, AUTHOR);
+    await tap(/Правильно понял[\s\S]*Bono Dep/, 'Запустить');
+    await expect.poll(() => pool.listChecks('funding').length).toBe(1);
+    const [own] = pool.listChecks('funding');
+    await expect.poll(() => heard('sendMessage', CHAT, new RegExp(`№${own.id} [\\s\\S]*нужен депозит[\\s\\S]*user\\?id=44`))).toBe(true);
+    expect(heard('sendMessage', AUTHOR, /нужен депозит/)).toBe(false);
+    const stop = (from: number, chat: number) => queue.push({ update_id: updateId++, callback_query: { id: 'q', data: `stop:${own.id}`, from: { id: from }, message: { message_id: 1, chat: { id: chat } } } });
+    const refused = calls.length;
+    stop(STRANGER, STRANGER);
+    await expect.poll(() => calls.slice(refused).some((c) => /не найдена/.test(JSON.stringify(c.body)))).toBe(true);
+    expect(pool.getCheck(own.id)!.status).toBe('funding');
+    stop(AUTHOR, AUTHOR);
+    await expect.poll(() => heard('editMessageText', CHAT, new RegExp(`№${own.id} .*заявка отменена`))).toBe(true);
+    expect(pool.reservedFor('co-1')).toBeUndefined();
     expect(JSON.stringify(calls.map((c) => c.body))).not.toContain('SECRET');
   } finally {
     bot.stop();

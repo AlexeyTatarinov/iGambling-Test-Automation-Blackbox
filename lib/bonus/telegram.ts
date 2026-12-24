@@ -135,6 +135,7 @@ export class BonusBot {
     if (o.message) await this.call('editMessageText', { chat_id: o.chat, message_id: o.message, text: `№${c.id} ${titleOf(c.request)}: проверка закончена, отчёт ниже` }).catch((e) => this.warn(e));
     const keyboard: Keyboard = [[{ text: 'Проверить заново', callback_data: `again:${c.id}` }]];
     if (r.cleanup === 'kept') keyboard.unshift([{ text: 'Отменить бонус и вернуть аккаунт', callback_data: `release:${c.id}` }]);
+    if (o.from) await this.send(o.from, undefined, `${reportText(c, r)}\n\nСнимки и кнопки — в рабочем чате.`).catch((e) => this.warn(e));
     await this.send(o.chat, o.thread, reportText(c, r), keyboard);
     for (const { file, note } of pickShots(r.shots.filter((s) => fs.existsSync(s.file)))) {
       const form = new FormData();
@@ -248,12 +249,38 @@ export class BonusBot {
       const retry: Keyboard = [[{ text: 'Попробовать снова', callback_data: `run:${check.id}` }]];
       return void (await this.call('editMessageText', { chat_id: check.origin!.chat, message_id: message, text: `№${check.id} ${titleOf(check.request)}: ${problem}`, reply_markup: { inline_keyboard: retry } }).catch((e) => this.warn(e)));
     }
-    if (depositAccount(check.request) && !check.request.funded) {
+    const waits = !!depositAccount(check.request) && !check.request.funded;
+    const moved = await this.toWorkChat(check, message, waits);
+    if (moved) [check, message] = [moved, moved.origin!.message!];
+    if (waits) {
       if (!pool.awaitMoney(check.id)) return;
       await this.call('editMessageText', { chat_id: check.origin!.chat, message_id: message, text: `№${check.id} ${titleOf(check.request)}: жду начисления, подробности ниже` }).catch((e) => this.warn(e));
       return this.askMoney(check);
     }
     if (pool.enqueue(check.id)) await this.accepted(check, message);
+  }
+
+  /**
+   * A request made in private goes on in the work chat: the people who credit deposits see it only there.
+   * undefined = it stays where it is.
+   */
+  private async toWorkChat(check: pool.Check, message: number, waits: boolean): Promise<pool.Check | undefined> {
+    const o = check.origin!;
+    const work = this.config.chats[0];
+    if (o.chat !== o.user || !work) return undefined;
+    const title = `№${check.id} ${titleOf(check.request)}`;
+    try {
+      await this.send(work, undefined, `Заявка №${check.id} из лички, <a href="tg://user?id=${o.user}">автор</a>\n\n${html(describeRequest(check.request))}`, undefined, true);
+      const status = await this.send(work, undefined, title);
+      pool.setOrigin(check.id, { chat: work, user: o.user, message: status.message_id, from: o.chat });
+    } catch (e) {
+      this.warn(e);
+      await this.send(o.chat, undefined, `${title}: не смог написать в рабочий чат, заявка остаётся здесь`).catch((err) => this.warn(err));
+      return undefined;
+    }
+    const text = `${title}: отправлено в рабочий чат${waits ? ', жду начисления' : ''}. Отчёт пришлю и сюда`;
+    await this.call('editMessageText', { chat_id: o.chat, message_id: message, text, reply_markup: { inline_keyboard: [[{ text: 'Отменить', callback_data: `stop:${check.id}` }]] } }).catch((e) => this.warn(e));
+    return pool.getCheck(check.id);
   }
 
   /** Why a check with a deposit cannot start: its account must be free and not promised to another check. */
@@ -291,7 +318,9 @@ export class BonusBot {
   private async dropStale(): Promise<void> {
     for (const c of pool.staleFunding(FUNDING_MS)) {
       if (!pool.dropFunding(c.id) || !c.origin) continue;
-      await this.send(c.origin.chat, c.origin.thread, `№${c.id} ${titleOf(c.request)}: за сутки депозит не начислили, заявка закрыта`).catch((e) => this.warn(e));
+      const text = `№${c.id} ${titleOf(c.request)}: за сутки депозит не начислили, заявка закрыта`;
+      await this.send(c.origin.chat, c.origin.thread, text).catch((e) => this.warn(e));
+      if (c.origin.from) await this.send(c.origin.from, undefined, text).catch((e) => this.warn(e));
     }
   }
 
@@ -364,7 +393,8 @@ export class BonusBot {
     const [action, idText] = String(q.data).split(':');
     const check = pool.getCheck(Number(idText));
     const chat = q.message?.chat.id;
-    if (!check?.origin || chat !== check.origin.chat || !this.mayUse(chat, q.from.id)) return void (await answer('Проверка не найдена', true));
+    const inPrivate = action === 'stop' && !!chat && chat === check?.origin?.from;
+    if (!check?.origin || (chat !== check.origin.chat && !inPrivate) || !this.mayUse(chat, q.from.id)) return void (await answer('Проверка не найдена', true));
     const funder = ['money', 'nomoney'].includes(action) && this.config.funders.includes(q.from.id);
     if (q.from.id !== check.origin.user && !this.isAdmin(q.from.id) && !funder) return void (await answer('Кнопка для автора заявки и админов', true));
 
@@ -377,12 +407,18 @@ export class BonusBot {
       await answer('Проверяю баланс на сайте');
       return this.accepted(check, q.message.message_id);
     }
-    if (action === 'nomoney') {
+    if (action === 'nomoney' || (action === 'stop' && check.status === 'funding')) {
       if (!pool.dropFunding(check.id)) return void (await answer('Эта заявка уже не ждёт денег', true));
       await answer();
-      return void (await this.call('editMessageText', { chat_id: chat, message_id: q.message.message_id, text: `№${check.id} ${titleOf(check.request)}: заявка отменена` }).catch((e) => this.warn(e)));
+      const { chat: home, message, from } = check.origin;
+      const text = `№${check.id} ${titleOf(check.request)}: заявка отменена`;
+      await this.call('editMessageText', { chat_id: home, message_id: inPrivate ? message : q.message.message_id, text }).catch((e) => this.warn(e));
+      if (inPrivate) await this.call('editMessageText', { chat_id: chat, message_id: q.message.message_id, text }).catch((e) => this.warn(e));
+      else if (from) await this.send(from, undefined, text).catch((e) => this.warn(e));
+      return;
     }
-    if (action === 'cancel') return void (await answer(this.worker.cancel(check.id) ? 'Останавливаю и убираю за собой' : 'Эта проверка уже закончилась'));
+    if (action === 'stop' && check.status === 'queued') return void (await answer('Проверка ещё в очереди. Остановить её можно, когда она начнётся', true));
+    if (action === 'cancel' || action === 'stop') return void (await answer(this.worker.cancel(check.id) ? 'Останавливаю и убираю за собой' : 'Эта проверка уже закончилась'));
     if (action === 'release') {
       const a = check.account ? pool.getAccount(check.account) : undefined;
       return void (await answer(a?.status === 'review' ? this.release(a.id) : 'Аккаунт уже вернулся в пул'));
